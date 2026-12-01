@@ -161,8 +161,19 @@ describe('a delivery chosen beside a product', () => {
 
   it('puts the delivery under the product line and above its address in plain text', () => {
     expect(renderProductText([product({ deliveryQuote: quote })])).toBe(
-      'Ergo Task Chair - £249.00\nDelivery: Express flat-pack - £25.00 + VAT\nhttps://example.com/shop/products/ergo-task-chair',
+      'Ergo Task Chair - £249.00\nDelivery: Express flat-pack - £25.00 + VAT\nhttps://example.com/shop/products/ergo-task-chair?delivery-service=express',
     )
+  })
+
+  it('names the service on the emailed links, so the page opens with it picked', () => {
+    const html = renderProductTable([product({ imageUrl: 'https://example.com/a.jpg', deliveryQuote: quote })])
+    // The name and the photograph are both links, and both carry it.
+    expect(html.match(/href="https:\/\/example\.com\/shop\/products\/ergo-task-chair\?delivery-service=express"/g)).toHaveLength(2)
+  })
+
+  it('leaves the link alone where no service was chosen', () => {
+    expect(renderProductTable([product({ deliveryQuote: null })])).not.toContain('delivery-service')
+    expect(renderProductText([product()])).not.toContain('delivery-service')
   })
 
   it('names the service on the link for a channel that draws the product itself', () => {

@@ -4,9 +4,12 @@ import type { ProductChoice } from './types'
 
 /** The query parameter a product link carries the chosen delivery service in.
  *  The storefront reads only its own option names off a product address, so
- *  this rides along untouched; Live Chat reads it to draw the delivery under
- *  the product, the way the email does. Named so no product option is likely to
- *  share it. */
+ *  this rides along untouched to the delivery picker there, which takes it as
+ *  the shopper's pick; Live Chat reads it to draw the delivery under the
+ *  product, the way the email does. Every channel's link carries it - an email
+ *  link that left it off opened the product on the shop's default service while
+ *  the message promised another. Named so no product option is likely to share
+ *  it. */
 export const DELIVERY_PARAM = 'delivery-service'
 
 // The products on a message, as the message prints them.
@@ -114,6 +117,10 @@ export function renderProductTable(
   // draw, and border-radius does nothing at all under border-collapse:collapse.
   const boxes = products.map((product) => {
     const quote = product.deliveryQuote ?? null
+    // The link carries the delivery chosen beside it, so the customer who clicks
+    // it lands on the product with that service already picked - not on the
+    // shop's default, contradicting the line printed under the name.
+    product = { ...product, url: linkFor(product) }
     // The box carries the padding round the edge; the cells carry the space
     // between them. A product with a delivery under it keeps the two lines
     // close, so they read as one item.
@@ -193,22 +200,29 @@ export function renderProductText(
       ].filter(Boolean).join(' ')
       const price = priceLine(product)
       const delivery = product.deliveryQuote ? `\n${deliveryLine(product.deliveryQuote)}` : ''
-      if (options.markdownLinks && product.url) {
+      const url = linkFor(product)
+      if (options.markdownLinks && url) {
         const label = head.replace(/[[\]]/g, '')
-        const url = withDeliveryParam(product.url, product.deliveryQuote?.key ?? null)
         return (price ? `[${label}](${url}) - ${price}` : `[${label}](${url})`) + delivery
       }
       // The delivery belongs to the product, so it sits under its line and
       // above the address, which is the thing a reader skips.
       const line = (price ? `${head} - ${price}` : head) + delivery
-      return product.url ? `${line}\n${product.url}` : line
+      return url ? `${line}\n${url}` : line
     })
     .join('\n\n')
 }
 
-/** A product address with the chosen delivery service on it, for a channel that
- *  draws the product itself (Live Chat) and so can draw its delivery too. The
- *  address unchanged where nothing was chosen or it will not parse. */
+/** The address a product's link points at on every channel: its own, with the
+ *  delivery chosen beside it riding along, so the storefront opens with that
+ *  service picked and Live Chat can draw it under the product. Null where the
+ *  product has no address at all. */
+function linkFor(product: ProductChoice): string | null {
+  return product.url ? withDeliveryParam(product.url, product.deliveryQuote?.key ?? null) : null
+}
+
+/** A product address with the chosen delivery service on it. The address
+ *  unchanged where nothing was chosen or it will not parse. */
 export function withDeliveryParam(url: string, key: string | null): string {
   if (!key) return url
   try {
