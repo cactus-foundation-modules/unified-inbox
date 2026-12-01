@@ -137,6 +137,24 @@ type Props = {
   timezone: string
 }
 
+/**
+ * Who answering one named message goes to, or null when no message is named or
+ * the one named has no address of its own (a chat message, say) - in which
+ * case the conversation's recipients stand. Deliberately NOT the newest
+ * message as a fallback: the conversation's own recipients are already that,
+ * and on a chat with an email address left halfway through they are cleverer
+ * about it than any one message is.
+ */
+function answeringRecipients(
+  previews: QuotedPreview[],
+  messageId: string | null,
+): { to: string[]; all: string[] } | null {
+  if (!messageId) return null
+  const named = previews.find((preview) => preview.id === messageId)
+  if (!named?.replyTo || named.replyTo.length === 0) return null
+  return { to: named.replyTo, all: named.replyAllTo ?? named.replyTo }
+}
+
 export function Composer({
   threadId, inboxId, replyTo, replyAllTo, canReply, canForward, style: replyStyle, destinationLine, staff,
   cannotReplyReason, replySubject, forwardSubject, draft, canAddProducts, draftProducts,
@@ -153,7 +171,10 @@ export function Composer({
   const [mode, setMode] = useState<Mode>(() => {
     const wanted: Mode = requestedMode ?? (draft && draft.mode !== 'new' ? draft.mode : canReply ? 'reply' : 'note')
     if ((wanted === 'reply' || wanted === 'reply-all') && !canReply) return 'note'
-    if (wanted === 'reply-all' && replyAllTo.length <= replyTo.length) return 'reply'
+    if (wanted === 'reply-all') {
+      const named = answeringRecipients(quotedPreviews, requestedReplyToId ?? draft?.inReplyToMessageId ?? null)
+      if ((named ? named.all.length <= named.to.length : replyAllTo.length <= replyTo.length)) return 'reply'
+    }
     if (wanted === 'forward' && !canForward) return canReply ? 'reply' : 'note'
     return wanted
   })
@@ -182,10 +203,19 @@ export function Composer({
     () => requestedReplyToId ?? draft?.inReplyToMessageId ?? null,
   )
 
-  /** Who a reply of this kind would go to, as one line of text. */
+  /** Who a reply of this kind would go to, as one line of text. Off the
+   *  message being answered when it has an address of its own, otherwise the
+   *  conversation's - see answeringRecipients. `answering` is for a press that
+   *  has not reached state yet; left out, it is whatever the box is answering. */
   const defaultRecipients = useCallback(
-    (which: Mode) => (which === 'reply-all' ? replyAllTo : replyTo).join(', '),
-    [replyAllTo, replyTo],
+    (which: Mode, answering: string | null = replyToId) => {
+      const named = answeringRecipients(quotedPreviews, answering)
+      const list = named
+        ? (which === 'reply-all' ? named.all : named.to)
+        : (which === 'reply-all' ? replyAllTo : replyTo)
+      return list.join(', ')
+    },
+    [quotedPreviews, replyAllTo, replyTo, replyToId],
   )
 
   // Two boxes rather than one, because they answer different questions. A reply
@@ -314,10 +344,15 @@ export function Composer({
       // whatever the box was already answering.
       if (requestedReplyToId !== undefined) setReplyToId(requestedReplyToId)
       // Switching between a reply and a reply to everybody refills the To box,
-      // because that is the whole of what the difference means - unless
-      // somebody has already edited it, in which case their answer stands.
+      // because that is the whole of what the difference means - and so does
+      // pressing Reply on a different message, which may well have come from
+      // somebody else. Unless somebody has already edited it, in which case
+      // their answer stands.
       if (!recipientsEdited && requestedMode !== 'forward' && requestedMode !== 'note') {
-        setReplyRecipients(defaultRecipients(requestedMode))
+        setReplyRecipients(defaultRecipients(
+          requestedMode,
+          requestedReplyToId !== undefined ? requestedReplyToId : replyToId,
+        ))
       }
     }
   }

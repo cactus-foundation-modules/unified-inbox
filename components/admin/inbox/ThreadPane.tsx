@@ -109,6 +109,10 @@ type Props = {
   destinationLine: string | null
   replyTo: string[]
   replyAllTo: string[]
+  /** Per message, who answering THAT message goes to (see QuotedPreview).
+   *  replyTo / replyAllTo above are the conversation's, for a reply with no
+   *  message named. */
+  replyByMessage?: Record<string, { to: string[]; all: string[] }>
   /** What the subject line would say if nobody opened it in the reply box,
    *  worked out on the server the same way the send route works it out. */
   replySubject: string
@@ -699,10 +703,23 @@ function productsTravel(channel: string): boolean {
   return channel !== 'sms' && channel !== 'phone'
 }
 
+type MessageRecipients = { to: string[]; all: string[] } | undefined
+
+/** A message's own recipients, as the QuotedPreview fields, or nothing. */
+function replyFieldsFor(recipients: MessageRecipients): Pick<QuotedPreview, 'replyTo' | 'replyAllTo'> {
+  return recipients ? { replyTo: recipients.to, replyAllTo: recipients.all } : {}
+}
+
+/** Whether reply-all on this message reaches anybody a plain reply would not.
+ *  Off the message's own recipients where it has them. */
+function moreOnReplyAll(recipients: MessageRecipients, replyTo: string[], replyAllTo: string[]): boolean {
+  return recipients ? recipients.all.length > recipients.to.length : replyAllTo.length > replyTo.length
+}
+
 export function ThreadPane({
   base, params, thread, inboxName, contactLabel, outsiderLinks, contactHref, contactCardHref, messages, events, staff, taggable, staffById,
   canReply, cannotReplyReason, style, emailMessageIds = [], newestIncomingId = null, alsoByEmail = null, chatEnded = false, destinationLine,
-  replyTo, replyAllTo, replySubject, forwardSubject, draft,
+  replyTo, replyAllTo, replyByMessage = {}, replySubject, forwardSubject, draft,
   canAddProducts, draftProducts, canSuggestReplies, newestFirst,
   canDeleteMessages, canManage, blockState, spamState, binState, now, timezone, heldDrafts, viewerUserId, othersDrafts, focusDraft = null,
   context, asked, merges, otherInboxNames, scrollToMessageId, textTo,
@@ -818,6 +835,7 @@ export function ThreadPane({
       // words of every message twice over would double a long conversation on
       // the wire to say something about one of them.
       bodyText: message.hasHtml ? null : message.bodyText,
+      ...replyFieldsFor(replyByMessage[message.id]),
     }))
 
   // A draft opens the box on the way in, and nothing else does: a conversation
@@ -1127,7 +1145,10 @@ export function ThreadPane({
                     /* Which message the last entries act ON. */
                     actOn={message.id}
                     canReply={canReply}
-                    canReplyAll={canReply && replyAllTo.length > replyTo.length}
+                    /* Off the message the arrow sits on: reply-all on a
+                       supplier's email copied to three people is worth
+                       offering even when the newest message was to one. */
+                    canReplyAll={canReply && moreOnReplyAll(replyByMessage[message.id], replyTo, replyAllTo)}
                     canForward={canReply && (style.forward || emailMessageIds.includes(message.id))}
                     alsoByEmail={emailMessageIds.includes(message.id) || replyTo.length === 0 ? null : alsoByEmail}
                     chatLabel={emailMessageIds.includes(message.id) ? null : alsoByEmail}

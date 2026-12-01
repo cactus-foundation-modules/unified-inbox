@@ -44,6 +44,15 @@ export type QuotedPreview = {
   /** The words, for a message with no markup. Null for one that has some - its
    *  body is fetched into the frame rather than carried here. */
   bodyText: string | null
+  /** Who an answer to THIS message goes to, and who an answer to everybody on
+   *  it goes to - worked out on the server by the same rule the send route
+   *  uses (Reply-To, else From; our own messages answer whoever they went to).
+   *  Absent on a message with no usable address, a chat message say, where the
+   *  conversation's own recipients stand. Without these, Reply pressed on the
+   *  supplier's email in a conversation whose newest message was ours to their
+   *  accounts team went to the accounts team. */
+  replyTo?: string[]
+  replyAllTo?: string[]
 }
 
 /**

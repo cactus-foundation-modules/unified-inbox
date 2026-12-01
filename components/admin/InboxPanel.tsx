@@ -1267,6 +1267,28 @@ export async function UnifiedInboxPanel({
           )
         : { to: [], cc: [] }
 
+      // The same again for every message on the conversation, because Reply is
+      // pressed on a message, not on the conversation. Working it out only off
+      // the newest sent the answer to a supplier's email to whoever OUR later
+      // email had gone to - their accounts team, say - because the newest
+      // message decided the To line whatever arrow had been pressed. Only
+      // where the message has an address to work from; elsewhere the
+      // conversation's own recipients stand.
+      const replyByMessage: Record<string, { to: string[]; all: string[] }> = {}
+      for (const m of messages) {
+        if (m.direction === 'note' || isSideText(m, thread.channel)) continue
+        const target = {
+          fromAddress: m.fromAddress,
+          replyTo: m.replyTo,
+          toAddresses: m.toAddresses,
+          ccAddresses: m.ccAddresses,
+        }
+        const one = replyRecipients(target, 'reply', ownAddresses)
+        if (one.to.length === 0) continue
+        const all = replyRecipients(target, 'reply-all', ownAddresses)
+        replyByMessage[m.id] = { to: [...one.to, ...one.cc], all: [...all.to, ...all.cc] }
+      }
+
       // What the subject line would say if nobody opened it in the reply box,
       // worked out the same way the send route works it out: off the message
       // being answered, falling back to the conversation's own. The box only
@@ -1639,6 +1661,7 @@ export async function UnifiedInboxPanel({
           destinationLine={destinationLine}
           replyTo={[...emailReply.to, ...emailReply.cc]}
           replyAllTo={partyAddress ? [...emailReply.to] : [...replyAll.to, ...replyAll.cc]}
+          replyByMessage={replyByMessage}
           replySubject={replySubjectLine}
           forwardSubject={forwardSubjectLine}
           draft={ownDraft ? forComposer(ownDraft) : null}
