@@ -28,6 +28,7 @@ import { SendLaterPanel } from './SendLaterPanel'
 import { SnoozePanel } from './SnoozePanel'
 import { AlarmIcon, CloseIcon, CollapseIcon, ExpandIcon, PaperclipIcon, TagIcon } from './icons'
 import { useComposerOpen } from './composer-open'
+import { useSendProofread } from './useSendProofread'
 import { ReplySuggestions } from '@/components/admin/ReplySuggestions'
 import type { DraftSendState } from '@/modules/unified-inbox/lib/types'
 import { EMAIL_REPLY_STYLE, type ReplyStyle } from '@/modules/unified-inbox/lib/channel-reply'
@@ -606,8 +607,11 @@ export function Composer({
     if (htmlHasWriting(html)) clearOnceAnswered(NOTHING_TO_SEND)
   }, [clearOnceAnswered])
 
-  const submit = useCallback(async (): Promise<boolean> => {
-    if (!htmlHasWriting(text)) {
+  // `sendText` is for the spelling check, which may have corrected the words a
+  // moment before and cannot wait for state to catch up. Left out, it is what is
+  // in the box.
+  const submit = useCallback(async (sendText: string = text): Promise<boolean> => {
+    if (!htmlHasWriting(sendText)) {
       setError(NOTHING_TO_SEND)
       return false
     }
@@ -626,7 +630,7 @@ export function Composer({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            text,
+            text: sendText,
             mentions,
             // References only, same as a message: the note is built from what
             // the shop says when it is saved.
@@ -655,7 +659,7 @@ export function Composer({
             subject: subject.trim() || (startWithSubject ? defaultSubject : undefined),
             // Already markup. It is sanitised on the server, at the last gate
             // before it leaves, exactly as a pasted signature is.
-            bodyHtml: text,
+            bodyHtml: sendText,
             attachments: attachments.map(({ key, url, filename, contentType }) => ({
               key, url, filename, contentType,
             })),
@@ -737,6 +741,7 @@ export function Composer({
     wallClock?: string | null,
     followUp?: number | null,
     sleepUntil?: Date | null,
+    bodyOverride?: string,
   ) => ({
     id: draftId ?? undefined,
     threadId,
@@ -746,7 +751,7 @@ export function Composer({
     cc: splitAddresses(cc),
     bcc: splitAddresses(bcc),
     subject: subject.trim() || (startWithSubject ? defaultSubject : null),
-    body: text,
+    body: bodyOverride ?? text,
     bodyFormat: 'html' as const,
     attachments: attachments.map(({ key, url, filename, contentType, sizeBytes }) => ({
       key, url, filename, contentType, sizeBytes,
@@ -780,8 +785,9 @@ export function Composer({
     wallClock?: string | null,
     followUp?: number | null,
     sleepUntil?: Date | null,
+    bodyOverride?: string,
   ): Promise<boolean> => {
-    const payload = draftPayload(wallClock, followUp, sleepUntil)
+    const payload = draftPayload(wallClock, followUp, sleepUntil, bodyOverride)
     if (!isWorthSaving(payload)) {
       setError('There is nothing to save yet.')
       return false
@@ -831,6 +837,17 @@ export function Composer({
       setBusyWith(null)
     }
   }, [draftPayload, router])
+
+  // The spelling and grammar check in front of every email's Send. Off for
+  // notes and for a channel's own reply, and off altogether where nothing on the
+  // site offers one - see useSendProofread, which is also where "it can never
+  // stop a send" is kept true.
+  const proofread = useSendProofread({
+    enabled: !noting && style.addressed,
+    html: text,
+    subject: subject.trim() || null,
+    onApplied: (corrected) => { setText(corrected); setDirty(true); setNote('') },
+  })
 
   const discard = useCallback(async (): Promise<boolean> => {
     if (!draftId) return false
@@ -1551,11 +1568,15 @@ export function Composer({
                   // conversation open on the strength of what it happened to
                   // find. See lib/follow-up.ts.
                   if (pendingWallClock) {
-                    void save(pendingWallClock, pendingFollowUp, until)
-                      .then((ok) => { if (ok) void snoozeThread(until) })
+                    proofread.run((words) => {
+                      void save(pendingWallClock, pendingFollowUp, until, words)
+                        .then((ok) => { if (ok) void snoozeThread(until) })
+                    }, { scheduling: true })
                     return
                   }
-                  void submit().then((ok) => { if (ok) void snoozeThread(until) })
+                  proofread.run((words) => {
+                    void submit(words).then((ok) => { if (ok) void snoozeThread(until) })
+                  })
                 }}
               />
             </Dropdown>
@@ -1589,10 +1610,10 @@ export function Composer({
             className="btn btn-primary btn-sm"
             onClick={() => {
               if (!noting && pendingWallClock) {
-                void save(pendingWallClock, pendingFollowUp)
+                proofread.run((words) => { void save(pendingWallClock, pendingFollowUp, undefined, words) }, { scheduling: true })
                 return
               }
-              void submit()
+              proofread.run((words) => { void submit(words) })
             }}
             // Nothing to send to means the server would refuse it anyway, and
             // finding that out by pressing Send is finding it out too late.
@@ -1652,6 +1673,8 @@ export function Composer({
 
   const dialogs = (
     <>
+      {proofread.dialog}
+
       {/* Three answers, because the question genuinely has three. It used to
           have two - "Leave it" and "Keep writing" - and the first of them threw
           away whatever was in the box while saying nothing about it.

@@ -362,6 +362,29 @@ Live chat, contact form enquiries, calls and texts join the same screen in the
 versions after this one, along with the panel of your own records beside each
 conversation.
 
+## Spelling and grammar check before an email goes
+
+When the **AI** module is installed and has a writing provider key, pressing
+Send on an email in the inbox first has the AI read it over for spelling and
+grammar. It covers new messages, replies, forwards and "Send later". A small
+window says it is checking, and if it finds nothing the email goes straight out
+with no extra click. If it does find something, the window lists each change -
+the words as written, struck through, then the suggested ones and a short
+reason - with a tick box on each. Apply and send puts the ticked ones into the
+email first; Send as written leaves it alone; Back to editing leaves it exactly
+as it was.
+
+- **Email only.** Notes, live chat, texts, WhatsApp and conversations another
+  module looks after are never checked, and neither is the signature or the
+  earlier messages quoted underneath: only what you typed.
+- **Switched on and off in the AI module's settings**, where the instructions it
+  follows (for instance which spelling to use) can be edited too. With the AI
+  module missing, or the check switched off, Send behaves exactly as it always
+  did, with no window and no wait.
+- **It never stops an email going.** If the check fails or takes more than about
+  twenty-five seconds, the window says so in plain words and offers Send anyway
+  or Back to editing. Nothing you wrote is changed unless you press Apply.
+
 ## Setting it up
 
 1. Install the module. It needs `ENCRYPTION_KEY` set on the site, because that

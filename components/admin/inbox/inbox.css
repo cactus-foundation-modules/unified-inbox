@@ -5981,3 +5981,57 @@ div.uin-camp-stat { cursor: default; }
     font-size: max(16px, 1em) !important;
   }
 }
+
+/* ---- the spelling and grammar check in front of Send --------------------- */
+/* Lives inside the module's confirm dialog, so the card, the head and the foot
+   are all the ordinary ones. These are only the three things that go in the
+   body: a line saying it is working, the list of changes, and the preview. */
+.uin-confirm-body p { margin: 0 0 0.6rem; }
+.uin-confirm-body p:last-child { margin-bottom: 0; }
+.uin-proof-working { display: flex; align-items: center; gap: 0.6rem; }
+.uin-proof-spinner {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 999px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-primary);
+  animation: uin-link-busy-spin 0.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .uin-proof-spinner { animation: none; border-color: var(--color-primary); }
+}
+.uin-proof-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  max-height: min(40vh, 18rem);
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 0.4rem;
+}
+.uin-proof-list li + li { border-top: 1px solid var(--color-border); }
+.uin-proof-item {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.uin-proof-item input { margin-top: 0.25rem; flex: none; }
+.uin-proof-change { display: grid; gap: 0.15rem; min-width: 0; }
+.uin-proof-old { color: var(--color-text-muted); text-decoration: line-through; }
+.uin-proof-new { color: var(--color-success); font-weight: 600; text-decoration: none; }
+.uin-proof-reason { font-size: 0.75rem; color: var(--color-text-secondary); }
+.uin-proof-preview { margin-top: 0.75rem; font-size: 0.8125rem; }
+.uin-proof-preview summary { cursor: pointer; color: var(--color-text-secondary); }
+.uin-proof-preview p {
+  margin: 0.4rem 0 0;
+  max-height: 8rem;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}

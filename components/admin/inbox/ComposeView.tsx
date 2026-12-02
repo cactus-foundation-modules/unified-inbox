@@ -31,6 +31,7 @@ import { RichText, RichTextBox, RichTextTools, type RichTextHandle } from './Ric
 import { ScheduleNotice } from './ScheduleNotice'
 import { SendLaterPanel } from './SendLaterPanel'
 import { SnoozePanel } from './SnoozePanel'
+import { useSendProofread } from './useSendProofread'
 import { AlarmIcon, CloseIcon, PaperclipIcon, TagIcon } from './icons'
 import type { DraftSendState } from '@/modules/unified-inbox/lib/types'
 import { appendSlots, bareRef, productsOnMessage, slotHtml, slotRefs, withDelivery } from '@/modules/unified-inbox/lib/products/slots'
@@ -144,6 +145,9 @@ export function ComposeView({
   // Which job is in flight, rather than merely that one is: a button that says
   // "Saving..." while somebody is sending is a button telling a small lie.
   const [busyWith, setBusyWith] = useState<'send' | 'save' | 'discard' | null>(null)
+  /** Whether the spelling check's dialog is up. Read by the keyboard trap below,
+   *  which would otherwise pull the keyboard out of it. */
+  const proofreadOpen = useRef(false)
   const busy = busyWith !== null
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
@@ -290,7 +294,7 @@ export function ComposeView({
     const onKeyDown = (event: KeyboardEvent) => {
       // Whatever is on top of this owns the keyboard. The confirm dialog stops
       // Escape reaching here itself; Tab it leaves alone, so it is stopped here.
-      if (asking) return
+      if (asking || proofreadOpen.current) return
       if (event.key === 'Escape') {
         event.preventDefault()
         leaveRef.current()
@@ -358,7 +362,9 @@ export function ComposeView({
   /** Sends it. `snoozeUntil` sends it and then puts the conversation it just
    *  started to sleep - which only makes sense once there IS one, which is why
    *  this is where it happens rather than in a second press afterwards. */
-  const submit = useCallback(async (snoozeUntil?: Date) => {
+  // `sendText` is for the spelling check, which may have corrected the words a
+  // moment before and cannot wait for state to catch up.
+  const submit = useCallback(async (snoozeUntil?: Date, sendText: string = text) => {
     if (!inboxId) {
       setError('Pick which of your addresses this should come from.')
       return
@@ -372,7 +378,7 @@ export function ComposeView({
       setError(NEEDS_A_SUBJECT)
       return
     }
-    if (!htmlHasWriting(text)) {
+    if (!htmlHasWriting(sendText)) {
       setError(NOTHING_TO_SEND)
       return
     }
@@ -393,7 +399,7 @@ export function ComposeView({
           subject: subject.trim(),
           // Already markup. It is sanitised on the server, at the last gate
           // before it leaves, exactly as a pasted signature is.
-          bodyHtml: text,
+          bodyHtml: sendText,
           attachments: attachments.map(({ key, url, filename, contentType }) => ({
             key, url, filename, contentType,
           })),
@@ -456,6 +462,7 @@ export function ComposeView({
     wallClock?: string | null,
     followUp?: number | null,
     sleepUntil?: Date | null,
+    bodyOverride?: string,
   ): Promise<boolean> => {
     const payload = {
       id: draftId ?? undefined,
@@ -465,7 +472,7 @@ export function ComposeView({
       cc: splitAddresses(cc),
       bcc: splitAddresses(bcc),
       subject: subject.trim() || null,
-      body: text,
+      body: bodyOverride ?? text,
       bodyFormat: 'html' as const,
       attachments: attachments.map(({ key, url, filename, contentType, sizeBytes }) => ({
         key, url, filename, contentType, sizeBytes,
@@ -568,6 +575,18 @@ export function ComposeView({
       setBusyWith(null)
     }
   }, [closeHref, draftId, router])
+
+  // The spelling and grammar check in front of Send. Only once the message is
+  // complete enough to go: an unsent one with no subject or nobody to send to is
+  // told so by submit, not asked about its spelling first. See useSendProofread.
+  const proofread = useSendProofread({
+    enabled: !!inboxId && splitAddresses(to).length > 0 && !!subject.trim() && htmlHasWriting(text),
+    html: text,
+    subject: subject.trim() || null,
+    onApplied: (corrected) => { setText(corrected); setDirty(true); setNote('') },
+  })
+  const proofreadShowing = proofread.open
+  useEffect(() => { proofreadOpen.current = proofreadShowing }, [proofreadShowing])
 
   // Nothing at all once it has been dismissed - see setGone above. The screen
   // behind it is already correct; it is only the address that has yet to say so.
@@ -929,10 +948,12 @@ export function ComposeView({
                       // is saved, and the sleep is saved alongside it for the
                       // queue to apply once the message has actually gone.
                       if (pendingSendAt) {
-                        void save(toWallClock(pendingSendAt, timezone), pendingFollowUp, until)
+                        proofread.run((words) => {
+                          void save(toWallClock(pendingSendAt, timezone), pendingFollowUp, until, words)
+                        }, { scheduling: true })
                         return
                       }
-                      void submit(until)
+                      proofread.run((words) => { void submit(until, words) })
                     }}
                   />
                 </Dropdown>
@@ -965,10 +986,12 @@ export function ComposeView({
                   className="btn btn-primary btn-sm"
                   onClick={() => {
                     if (pendingSendAt) {
-                      void save(toWallClock(pendingSendAt, timezone), pendingFollowUp)
+                      proofread.run((words) => {
+                        void save(toWallClock(pendingSendAt, timezone), pendingFollowUp, undefined, words)
+                      }, { scheduling: true })
                       return
                     }
-                    void submit()
+                    proofread.run((words) => { void submit(undefined, words) })
                   }}
                   disabled={busy}
                 >
@@ -1087,6 +1110,7 @@ export function ComposeView({
         onCancel={() => { if (busyWith !== 'discard') setAsking(null) }}
         onConfirm={() => { void discard().then(() => setAsking(null)) }}
       />
+      {proofread.dialog}
     </div>
   )
 }

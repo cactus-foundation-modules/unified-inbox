@@ -1,0 +1,211 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { ProofreadDialog, type ProofreadPhase } from './ProofreadDialog'
+import { applySuggestionsToHtml, htmlToProofreadText } from '@/modules/unified-inbox/lib/proofread-text'
+import {
+  MAX_PROOFREAD_CHARS,
+  ProofreadAnswer,
+  ProofreadAvailability,
+  ProofreadSuggestionSchema,
+  type ProofreadSuggestion,
+} from '@/modules/unified-inbox/lib/proofread-schema'
+
+// The spelling and grammar check in front of Send, for the composer.
+//
+// ONE RULE ABOVE THE REST: this can never be the reason an email does not go.
+// Every way the check can go wrong - no checker installed, switched off, slow,
+// erroring, answering nonsense, the request itself failing - ends at the same
+// two doors: send it as it is, or go back to it. Nothing here touches the
+// draft until somebody ticks something and presses Apply, and nothing here
+// sends anything: it only decides when to call the composer's own send, which
+// is unchanged and keeps its own double-press guard.
+//
+// On a site with no proofreader the availability answer is "no", fetched once
+// when the composer first has an email to send, and `run` is then a plain call
+// to what it was given - no modal, no wait.
+
+/** The browser gives up a little after the server does, so a slow check is
+ *  answered in the server's plain words rather than the browser's. */
+const CHECK_TIMEOUT_MS = 25_000
+
+type Pending = {
+  html: string
+  proceed: (html: string) => void
+  scheduling: boolean
+  checkedText: string
+}
+
+export type SendProofread = {
+  /** Checks, then calls `proceed` with the markup to send - the draft as it is,
+   *  or with the ticked corrections in. Calls it straight away when there is
+   *  nothing to check with. */
+  run: (proceed: (html: string) => void, options?: { scheduling?: boolean }) => void
+  dialog: ReactNode
+  /** Whether the check's dialog is on screen, for a host that traps the keyboard
+   *  itself and must stand aside while it is. */
+  open: boolean
+}
+
+export function useSendProofread(options: {
+  /** Whether this is an email going out: not a note, not a channel's reply. */
+  enabled: boolean
+  /** The draft's markup. */
+  html: string
+  subject: string | null
+  /** The corrections went into the draft; put them in the box too. */
+  onApplied: (html: string) => void
+}): SendProofread {
+  const { enabled, html, subject, onApplied } = options
+  const [available, setAvailable] = useState(false)
+  const asked = useRef(false)
+
+  // Once, and only when there is an email to send: a conversation on a chat
+  // channel never asks. A failure is a "no", and is not retried - the cost of a
+  // wrong "no" is a send with no check, which is exactly what sending was.
+  useEffect(() => {
+    if (!enabled || asked.current) return
+    asked.current = true
+    let alive = true
+    void fetch('/api/m/unified-inbox/proofread', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: unknown) => {
+        const parsed = ProofreadAvailability.safeParse(data)
+        if (alive && parsed.success) setAvailable(parsed.data.available)
+      })
+      .catch(() => { /* No answer is no check. */ })
+    return () => { alive = false }
+  }, [enabled])
+
+  const [phase, setPhase] = useState<ProofreadPhase | null>(null)
+  const [pending, setPending] = useState<Pending | null>(null)
+  const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set())
+  const abort = useRef<AbortController | null>(null)
+  // Which check is the live one, so an answer that lands after somebody has
+  // gone back to editing is ignored rather than reopening a dialog.
+  const generation = useRef(0)
+  // Whether a check is already on screen. A ref, because two presses in the same
+  // frame both see the state as it was before the first one.
+  const checking = useRef(false)
+
+  const close = useCallback(() => {
+    generation.current += 1
+    abort.current?.abort()
+    abort.current = null
+    checking.current = false
+    setPhase(null)
+    setPending(null)
+    setTicked(new Set())
+  }, [])
+
+  // The page going away mid-check must not leave a request running.
+  useEffect(() => () => { abort.current?.abort() }, [])
+
+  const run = useCallback((proceed: (html: string) => void, runOptions?: { scheduling?: boolean }) => {
+    const checkedText = htmlToProofreadText(html).slice(0, MAX_PROOFREAD_CHARS)
+    // A second press while the check is open is ignored, not queued.
+    if (checking.current) return
+    if (!enabled || !available || checkedText === '') {
+      proceed(html)
+      return
+    }
+    checking.current = true
+    const mine = generation.current + 1
+    generation.current = mine
+    const controller = new AbortController()
+    abort.current = controller
+    const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
+    setPending({ html, proceed, scheduling: runOptions?.scheduling === true, checkedText })
+    setPhase({ name: 'checking' })
+    setTicked(new Set())
+
+    const settle = (next: ProofreadPhase) => {
+      if (generation.current !== mine) return
+      setPhase(next)
+      if (next.name === 'found') setTicked(new Set(next.suggestions.map((_, i) => i)))
+    }
+
+    void (async () => {
+      try {
+        const response = await fetch('/api/m/unified-inbox/proofread', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: checkedText, subject: subject?.trim() || null }),
+          signal: controller.signal,
+        })
+        const data: unknown = await response.json().catch(() => null)
+        if (!response.ok) {
+          const message = data && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string'
+            ? (data as { error: string }).error
+            : 'The check could not be done just now.'
+          settle({ name: 'failed', message })
+          return
+        }
+        const parsed = ProofreadAnswer.safeParse(data)
+        if (!parsed.success) {
+          settle({ name: 'failed', message: 'The check came back in a form that could not be read.' })
+          return
+        }
+        const suggestions: ProofreadSuggestion[] = []
+        for (const raw of parsed.data.suggestions) {
+          const one = ProofreadSuggestionSchema.safeParse(raw)
+          if (one.success) suggestions.push(one.data)
+        }
+        if (suggestions.length === 0) {
+          // Clean. Straight through, with no extra press.
+          if (generation.current !== mine) return
+          close()
+          proceed(html)
+          return
+        }
+        settle({ name: 'found', suggestions })
+      } catch (err) {
+        if (generation.current !== mine) return
+        const timedOut = err instanceof DOMException && err.name === 'AbortError'
+        settle({
+          name: 'failed',
+          message: timedOut
+            ? 'The check took too long.'
+            : 'The site could not be reached to check it.',
+        })
+      } finally {
+        clearTimeout(timer)
+      }
+    })()
+  }, [available, close, enabled, html, subject])
+
+  const dialog = useMemo(() => {
+    const go = (nextHtml: string) => {
+      const then = pending
+      close()
+      then?.proceed(nextHtml)
+    }
+    return (
+      <ProofreadDialog
+        phase={phase}
+        scheduling={pending?.scheduling === true}
+        ticked={ticked}
+        previewOf={pending?.checkedText ?? ''}
+        onToggle={(index) => setTicked((was) => {
+          const next = new Set(was)
+          if (next.has(index)) next.delete(index)
+          else next.add(index)
+          return next
+        })}
+        onBack={close}
+        onSkip={() => { if (pending) go(pending.html) }}
+        onAsWritten={() => { if (pending) go(pending.html) }}
+        onApply={() => {
+          if (!pending || phase?.name !== 'found') return
+          const chosen = phase.suggestions.filter((_, i) => ticked.has(i))
+          const { html: corrected } = applySuggestionsToHtml(pending.html, chosen)
+          if (corrected !== pending.html) onApplied(corrected)
+          go(corrected)
+        }}
+      />
+    )
+  }, [close, onApplied, pending, phase, ticked])
+
+  return { run, dialog, open: phase !== null }
+}
