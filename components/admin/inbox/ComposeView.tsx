@@ -117,6 +117,10 @@ export function ComposeView({
   const [bcc, setBcc] = useState((draft?.bcc ?? []).join(', '))
   const [showBcc, setShowBcc] = useState((draft?.bcc ?? []).length > 0)
   const [subject, setSubject] = useState(draft?.subject ?? '')
+  // What send and save read the subject from, so the spelling check can correct
+  // it a moment before the send without waiting for a render.
+  const subjectRef = useRef(subject)
+  useEffect(() => { subjectRef.current = subject }, [subject])
   // The markup in the writing box. A draft written before the box could hold
   // any is turned into markup on the way in, so its line breaks survive - and a
   // draft written before the catalogue went INTO the box has its products run
@@ -396,7 +400,7 @@ export function ComposeView({
           to: recipients,
           cc: splitAddresses(cc),
           bcc: splitAddresses(bcc),
-          subject: subject.trim(),
+          subject: subjectRef.current.trim(),
           // Already markup. It is sanitised on the server, at the last gate
           // before it leaves, exactly as a pasted signature is.
           bodyHtml: sendText,
@@ -471,7 +475,7 @@ export function ComposeView({
       to: splitAddresses(to),
       cc: splitAddresses(cc),
       bcc: splitAddresses(bcc),
-      subject: subject.trim() || null,
+      subject: subjectRef.current.trim() || null,
       body: bodyOverride ?? text,
       bodyFormat: 'html' as const,
       attachments: attachments.map(({ key, url, filename, contentType, sizeBytes }) => ({
@@ -541,7 +545,7 @@ export function ComposeView({
       inFlight.current = false
       setBusyWith(null)
     }
-  }, [attachments, bcc, cc, draftId, inboxId, products, router, subject, text, to])
+  }, [attachments, bcc, cc, draftId, inboxId, products, router, text, to])
 
   const discard = useCallback(async () => {
     if (!draftId) {
@@ -583,7 +587,12 @@ export function ComposeView({
     enabled: !!inboxId && splitAddresses(to).length > 0 && !!subject.trim() && htmlHasWriting(text),
     html: text,
     subject: subject.trim() || null,
+    attachmentCount: attachments.length,
+    attachmentNames: attachments.map((a) => a.filename),
+    // The subject is always on the screen here, and always changeable.
+    checkSubject: true,
     onApplied: (corrected) => { setText(corrected); setDirty(true); setNote('') },
+    onSubjectApplied: (corrected) => { subjectRef.current = corrected; setSubject(corrected); setDirty(true); setNote('') },
   })
   const proofreadShowing = proofread.open
   useEffect(() => { proofreadOpen.current = proofreadShowing }, [proofreadShowing])

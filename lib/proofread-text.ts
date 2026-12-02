@@ -150,6 +150,8 @@ export function applyToSegments(segments: string[], suggestions: ProofreadSugges
   const claims: Claim[][] = segments.map(() => [])
   const applied = suggestions.map((one) => {
     if (one.original === '' || one.original === one.replacement) return false
+    // A subject correction belongs to the subject line, never to the writing.
+    if (one.field === 'subject') return false
     for (let i = 0; i < segments.length; i += 1) {
       const at = findFree(segments[i]!, one.original, claims[i]!)
       if (at === -1) continue
@@ -192,4 +194,17 @@ export function applySuggestionsToHtml(html: string, suggestions: ProofreadSugge
     return after === before ? piece.raw : encodeText(after)
   })
   return { html: out.join(''), applied: result.applied }
+}
+
+/**
+ * Applies the suggestions meant for the subject line to the subject, which is
+ * plain text rather than markup. Anything meant for the body is left alone.
+ */
+export function applySuggestionsToSubject(subject: string, suggestions: ProofreadSuggestion[]): { subject: string; applied: boolean[] } {
+  const mine = suggestions.filter((one) => one.field === 'subject').map((one) => ({ ...one, field: 'body' as const }))
+  const result = applySuggestionsToText(subject, mine)
+  let index = 0
+  // `applied` lines up with the suggestions as they were given.
+  const applied = suggestions.map((one) => (one.field === 'subject' ? result.applied[index++] ?? false : false))
+  return { subject: result.text, applied }
 }

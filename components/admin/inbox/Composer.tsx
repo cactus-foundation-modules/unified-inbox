@@ -239,6 +239,10 @@ export function Composer({
   const [cc, setCc] = useState((draft?.cc ?? []).join(', '))
   const [bcc, setBcc] = useState((draft?.bcc ?? []).join(', '))
   const [subject, setSubject] = useState(draft?.subject ?? startSubject ?? (startWithSubject ? replySubject : ''))
+  // What send and save read the subject from, so the spelling check can correct
+  // it a moment before the send without waiting for a render.
+  const subjectRef = useRef(subject)
+  useEffect(() => { subjectRef.current = subject }, [subject])
   // Each of the three lines is closed until somebody wants it - and open from
   // the start on a draft that already has something on it, because a saved Bcc
   // that nobody could see would be the worst of both worlds.
@@ -656,7 +660,7 @@ export function Composer({
             bcc: splitAddresses(bcc),
             // Left out is "whatever the server would have called it", which is
             // what every reply nobody touched the subject on wants.
-            subject: subject.trim() || (startWithSubject ? defaultSubject : undefined),
+            subject: subjectRef.current.trim() || (startWithSubject ? defaultSubject : undefined),
             // Already markup. It is sanitised on the server, at the last gate
             // before it leaves, exactly as a pasted signature is.
             bodyHtml: sendText,
@@ -731,7 +735,7 @@ export function Composer({
     }
   }, [
     attachments, bcc, cc, defaultRecipients, defaultSubject, draftId, mentions, mode, needsSomebody, products,
-    recipients, replyToId, router, startWithSubject, style.addressed, subject, text, threadId,
+    recipients, replyToId, router, startWithSubject, style.addressed, text, threadId,
   ])
 
   /** What a save sends. In one place because two things send it: the save that
@@ -750,7 +754,7 @@ export function Composer({
     to: mode === 'note' ? [] : splitAddresses(recipients),
     cc: splitAddresses(cc),
     bcc: splitAddresses(bcc),
-    subject: subject.trim() || (startWithSubject ? defaultSubject : null),
+    subject: subjectRef.current.trim() || (startWithSubject ? defaultSubject : null),
     body: bodyOverride ?? text,
     bodyFormat: 'html' as const,
     attachments: attachments.map(({ key, url, filename, contentType, sizeBytes }) => ({
@@ -774,7 +778,7 @@ export function Composer({
     // watching, so the instruction rides on the draft too.
     snoozeUntil: sleepUntil ? sleepUntil.toISOString() : null,
   }), [
-    attachments, bcc, cc, defaultSubject, draftId, mode, products, recipients, replyToId, startWithSubject, subject, text, threadId,
+    attachments, bcc, cc, defaultSubject, draftId, mode, products, recipients, replyToId, startWithSubject, text, threadId,
   ])
 
   /** Puts the box down as a draft, with or without a time on it. Saving and
@@ -846,7 +850,15 @@ export function Composer({
     enabled: !noting && style.addressed,
     html: text,
     subject: subject.trim() || null,
+    // A forward carries the original message's own files on the server, which
+    // this box cannot count: left out, so nothing is said about them.
+    attachmentCount: forwarding ? undefined : attachments.length,
+    attachmentNames: attachments.map((a) => a.filename),
+    // Only a subject somebody can see and change: a reply with its Subject line
+    // closed is titled by the server, and a correction would have nowhere to go.
+    checkSubject: showSubject && subject.trim() !== '',
     onApplied: (corrected) => { setText(corrected); setDirty(true); setNote('') },
+    onSubjectApplied: (corrected) => { subjectRef.current = corrected; setSubject(corrected); setDirty(true); setNote('') },
   })
 
   const discard = useCallback(async (): Promise<boolean> => {

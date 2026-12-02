@@ -3,7 +3,7 @@
 import { useMemo } from 'react'
 import { ConfirmDialog } from './ConfirmDialog'
 import { applySuggestionsToText } from '@/modules/unified-inbox/lib/proofread-text'
-import type { ProofreadSuggestion } from '@/modules/unified-inbox/lib/proofread-schema'
+import type { ProofreadSuggestion, ProofreadWarning } from '@/modules/unified-inbox/lib/proofread-schema'
 
 // What stands between pressing Send on an email and the email going, when the
 // site has something to check it with.
@@ -16,7 +16,7 @@ import type { ProofreadSuggestion } from '@/modules/unified-inbox/lib/proofread-
 
 export type ProofreadPhase =
   | { name: 'checking' }
-  | { name: 'found'; suggestions: ProofreadSuggestion[] }
+  | { name: 'found'; suggestions: ProofreadSuggestion[]; warnings: ProofreadWarning[] }
   | { name: 'failed'; message: string }
 
 type Props = {
@@ -98,12 +98,44 @@ export function ProofreadDialog({
 
   const count = phase.suggestions.length
   const chosen = ticked.size
+  const warnings = (
+    <>
+      {phase.warnings.map((warning) => (
+        <div key={warning.kind} className="alert alert-warning uin-proof-warning" role="alert">
+          {warning.message}
+        </div>
+      ))}
+    </>
+  )
+
+  // Only warnings: nothing to tick, so the two answers are the only two.
+  if (count === 0) {
+    return (
+      <ConfirmDialog
+        open
+        title="Before it goes"
+        body={(
+          <>
+            {warnings}
+            <p>Nothing has been sent. You can {go} it as it is, or go back and sort it out first.</p>
+          </>
+        )}
+        confirmLabel={`${goCapital} anyway`}
+        cancelLabel="Back to editing"
+        initialFocus="[data-uin-cancel]"
+        onConfirm={onAsWritten}
+        onCancel={onBack}
+      />
+    )
+  }
+
   return (
     <ConfirmDialog
       open
       title={count === 1 ? 'One thing to look at' : `${count} things to look at`}
       body={(
         <>
+          {warnings}
           <p>Nothing has been sent. Untick anything you want left exactly as you wrote it.</p>
           <ul className="uin-proof-list">
             {phase.suggestions.map((one, index) => (
@@ -116,6 +148,7 @@ export function ProofreadDialog({
                   />
                   <span className="uin-proof-change">
                     <span className="uin-proof-words">
+                      {one.field === 'subject' && <span className="uin-proof-field">Subject</span>}
                       <del className="uin-proof-old">{one.original}</del>
                       {' '}
                       <ins className="uin-proof-new">{one.replacement === '' ? '(remove)' : one.replacement}</ins>

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   applySuggestionsToHtml,
+  applySuggestionsToSubject,
   applySuggestionsToText,
   applyToSegments,
   decodeEntities,
   htmlToProofreadText,
 } from './proofread-text'
 
-const fix = (original: string, replacement: string) => ({ original, replacement, reason: 'Spelling' })
+const fix = (original: string, replacement: string) => ({ original, replacement, reason: 'Spelling', field: 'body' as const })
 
 describe('htmlToProofreadText', () => {
   it('turns paragraphs and breaks into lines', () => {
@@ -154,5 +155,25 @@ describe('applySuggestionsToHtml', () => {
     const html = '<p><a href="http://teh.example/teh">teh link</a></p>'
     const out = applySuggestionsToHtml(html, [fix('teh', 'the')])
     expect(out.html).toBe('<p><a href="http://teh.example/teh">the link</a></p>')
+  })
+})
+
+describe('subject suggestions', () => {
+  const sub = (original: string, replacement: string) => ({ original, replacement, reason: 'Spelling', field: 'subject' as const })
+
+  it('applies only the subject ones to the subject', () => {
+    const result = applySuggestionsToSubject('Your ordr is redy', [sub('ordr', 'order'), fix('redy', 'ready'), sub('redy', 'ready')])
+    expect(result.subject).toBe('Your order is ready')
+    expect(result.applied).toEqual([true, false, true])
+  })
+
+  it('leaves the subject alone when nothing is ticked for it', () => {
+    expect(applySuggestionsToSubject('Hello', [fix('Hello', 'Hi')]).subject).toBe('Hello')
+  })
+
+  it('never lets a subject suggestion touch the writing', () => {
+    const html = '<p>Your ordr</p>'
+    expect(applySuggestionsToHtml(html, [sub('ordr', 'order')])).toEqual({ html, applied: [false] })
+    expect(applySuggestionsToText('Your ordr', [sub('ordr', 'order')]).text).toBe('Your ordr')
   })
 })

@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ProofreadDialog, type ProofreadPhase } from './ProofreadDialog'
-import { applySuggestionsToHtml, htmlToProofreadText } from '@/modules/unified-inbox/lib/proofread-text'
+import { applySuggestionsToHtml, applySuggestionsToSubject, htmlToProofreadText } from '@/modules/unified-inbox/lib/proofread-text'
 import {
   MAX_PROOFREAD_CHARS,
   ProofreadAnswer,
   ProofreadAvailability,
   ProofreadSuggestionSchema,
+  ProofreadWarningSchema,
   type ProofreadSuggestion,
+  type ProofreadWarning,
 } from '@/modules/unified-inbox/lib/proofread-schema'
 
 // The spelling and grammar check in front of Send, for the composer.
@@ -35,6 +37,8 @@ type Pending = {
   proceed: (html: string) => void
   scheduling: boolean
   checkedText: string
+  /** The subject that was sent to be checked, or null when it was not. */
+  checkedSubject: string | null
 }
 
 export type SendProofread = {
@@ -56,8 +60,16 @@ export function useSendProofread(options: {
   subject: string | null
   /** The corrections went into the draft; put them in the box too. */
   onApplied: (html: string) => void
+  /** How many files are attached, when the composer knows for certain. Left out
+   *  when it cannot tell (a forward carries the original's files). */
+  attachmentCount?: number
+  attachmentNames?: string[]
+  /** The subject can be seen and changed here, so it is checked too. */
+  checkSubject?: boolean
+  /** Corrections to the subject went in; put them in its box too. */
+  onSubjectApplied?: (subject: string) => void
 }): SendProofread {
-  const { enabled, html, subject, onApplied } = options
+  const { enabled, html, subject, onApplied, attachmentCount, attachmentNames, checkSubject, onSubjectApplied } = options
   const [available, setAvailable] = useState(false)
   const asked = useRef(false)
 
@@ -116,7 +128,14 @@ export function useSendProofread(options: {
     const controller = new AbortController()
     abort.current = controller
     const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
-    setPending({ html, proceed, scheduling: runOptions?.scheduling === true, checkedText })
+    const sentSubject = subject?.trim() || null
+    setPending({
+      html,
+      proceed,
+      scheduling: runOptions?.scheduling === true,
+      checkedText,
+      checkedSubject: checkSubject === true ? sentSubject : null,
+    })
     setPhase({ name: 'checking' })
     setTicked(new Set())
 
@@ -131,7 +150,12 @@ export function useSendProofread(options: {
         const response = await fetch('/api/m/unified-inbox/proofread', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: checkedText, subject: subject?.trim() || null }),
+          body: JSON.stringify({
+            text: checkedText,
+            subject: sentSubject,
+            ...(attachmentCount !== undefined ? { attachmentCount, attachmentNames: attachmentNames?.slice(0, 100) } : {}),
+            ...(checkSubject === true && sentSubject ? { checkSubject: true } : {}),
+          }),
           signal: controller.signal,
         })
         const data: unknown = await response.json().catch(() => null)
@@ -152,14 +176,20 @@ export function useSendProofread(options: {
           const one = ProofreadSuggestionSchema.safeParse(raw)
           if (one.success) suggestions.push(one.data)
         }
-        if (suggestions.length === 0) {
-          // Clean. Straight through, with no extra press.
+        const warnings: ProofreadWarning[] = []
+        for (const raw of parsed.data.warnings ?? []) {
+          const one = ProofreadWarningSchema.safeParse(raw)
+          if (one.success && !warnings.some((w) => w.kind === one.data.kind)) warnings.push(one.data)
+        }
+        if (suggestions.length === 0 && warnings.length === 0) {
+          // Clean. Straight through, with no extra press. A warning is never
+          // clean: somebody has to look at it before it goes.
           if (generation.current !== mine) return
           close()
           proceed(html)
           return
         }
-        settle({ name: 'found', suggestions })
+        settle({ name: 'found', suggestions, warnings })
       } catch (err) {
         if (generation.current !== mine) return
         const timedOut = err instanceof DOMException && err.name === 'AbortError'
@@ -173,7 +203,7 @@ export function useSendProofread(options: {
         clearTimeout(timer)
       }
     })()
-  }, [available, close, enabled, html, subject])
+  }, [attachmentCount, attachmentNames, available, checkSubject, close, enabled, html, subject])
 
   const dialog = useMemo(() => {
     const go = (nextHtml: string) => {
@@ -201,11 +231,15 @@ export function useSendProofread(options: {
           const chosen = phase.suggestions.filter((_, i) => ticked.has(i))
           const { html: corrected } = applySuggestionsToHtml(pending.html, chosen)
           if (corrected !== pending.html) onApplied(corrected)
+          if (pending.checkedSubject !== null) {
+            const { subject: correctedSubject } = applySuggestionsToSubject(pending.checkedSubject, chosen)
+            if (correctedSubject !== pending.checkedSubject) onSubjectApplied?.(correctedSubject)
+          }
           go(corrected)
         }}
       />
     )
-  }, [close, onApplied, pending, phase, ticked])
+  }, [close, onApplied, onSubjectApplied, pending, phase, ticked])
 
   return { run, dialog, open: phase !== null }
 }

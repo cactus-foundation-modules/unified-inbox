@@ -374,6 +374,8 @@ reason - with a tick box on each. Apply and send puts the ticked ones into the
 email first; Send as written leaves it alone; Back to editing leaves it exactly
 as it was.
 
+- **The subject is checked too** wherever you can see and change it (a new message, or a reply once its Subject line is open); ticked corrections go into the subject as well as the writing, and are marked "Subject" in the list.
+- **Forgotten attachments.** If the email talks about an attachment ("see attached", "I am enclosing") and nothing is attached, the window warns you first, even when the AI found nothing to correct: the choices are then Send anyway or Back to editing. A plain check in the inbox backs the AI up, so this works with an older AI module too. Forwards are not warned, as the original's files go along.
 - **Email only.** Notes, live chat, texts, WhatsApp and conversations another
   module looks after are never checked, and neither is the signature or the
   earlier messages quoted underneath: only what you typed.

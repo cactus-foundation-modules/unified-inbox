@@ -6025,6 +6025,19 @@ div.uin-camp-stat { cursor: default; }
 .uin-proof-old { color: var(--color-text-muted); text-decoration: line-through; }
 .uin-proof-new { color: var(--color-success); font-weight: 600; text-decoration: none; }
 .uin-proof-reason { font-size: 0.75rem; color: var(--color-text-secondary); }
+.uin-proof-warning { margin: 0 0 0.75rem; font-weight: 600; }
+.uin-proof-field {
+  display: inline-block;
+  margin-right: 0.4rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.3rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-secondary);
+}
 .uin-proof-preview { margin-top: 0.75rem; font-size: 0.8125rem; }
 .uin-proof-preview summary { cursor: pointer; color: var(--color-text-secondary); }
 .uin-proof-preview p {

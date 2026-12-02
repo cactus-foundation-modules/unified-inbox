@@ -6,7 +6,7 @@ vi.mock('@/lib/modules/extension-points.server', () => ({ moduleServerExtensionP
 const findMany = vi.fn()
 vi.mock('@/lib/db/prisma', () => ({ prisma: { module: { findMany: (...args: unknown[]) => findMany(...args) } } }))
 
-import { ProofreadError, findProofreader, proofreadEmail, proofreadingAvailable, readSuggestions } from './proofread'
+import { ProofreadError, findProofreader, proofreadEmail, proofreadingAvailable, readSuggestions, readWarnings } from './proofread'
 
 const manifestWith = (id = 'ai') => ({
   name: 'ai',
@@ -91,7 +91,7 @@ describe('readSuggestions', () => {
         'text',
       ],
     }, 'I recieved it, same as before')
-    expect(out).toEqual([{ original: 'recieved', replacement: 'received', reason: 'Spelling' }])
+    expect(out).toEqual([{ original: 'recieved', replacement: 'received', reason: 'Spelling', field: 'body' }])
   })
 
   it('defaults a missing reason', () => {
@@ -114,7 +114,7 @@ describe('proofreadEmail', () => {
   it('answers an empty email without asking anybody', async () => {
     const proofread = vi.fn()
     install({ label: 'AI', isEnabled: async () => true, proofread })
-    expect(await proofreadEmail({ text: '   ' })).toEqual({ suggestions: [] })
+    expect(await proofreadEmail({ text: '   ' })).toEqual({ suggestions: [], warnings: [] })
     expect(proofread).not.toHaveBeenCalled()
   })
 
@@ -148,5 +148,48 @@ describe('proofreadEmail', () => {
   it('treats a nonsense answer as a failure, not a clean bill of health', async () => {
     install({ label: 'AI', isEnabled: async () => true, proofread: async () => 'fine' })
     await expect(proofreadEmail({ text: 'hello' })).rejects.toBeInstanceOf(ProofreadError)
+  })
+})
+
+describe('subjects and warnings', () => {
+  it('keeps a subject suggestion only when the subject was sent', () => {
+    const answer = { suggestions: [
+      { original: 'ordr', replacement: 'order', reason: 'Spelling', field: 'subject' },
+      { original: 'teh', replacement: 'the', reason: 'Spelling' },
+    ] }
+    expect(readSuggestions(answer, 'teh cat', 'Your ordr').map((s) => s.field)).toEqual(['subject', 'body'])
+    expect(readSuggestions(answer, 'teh cat', null).map((s) => s.field)).toEqual(['body'])
+  })
+
+  it('only offers the extra fields to a checker when they apply', async () => {
+    const proofread = vi.fn(async () => ({ suggestions: [] }))
+    install({ label: 'AI', isEnabled: async () => true, proofread })
+    await proofreadEmail({ text: 'hi there', subject: 'Hello', attachmentCount: 0, checkSubject: true })
+    expect(proofread).toHaveBeenCalledWith({ text: 'hi there', subject: 'Hello', attachmentCount: 0, checkSubject: true })
+    await proofreadEmail({ text: 'hi there', subject: 'Hello', checkSubject: true })
+    expect(proofread).toHaveBeenLastCalledWith({ text: 'hi there', subject: 'Hello', checkSubject: true })
+    await proofreadEmail({ text: 'hi there', subject: '  ', checkSubject: true })
+    expect(proofread).toHaveBeenLastCalledWith({ text: 'hi there', subject: '  ' })
+  })
+
+  it('takes the checker\'s warning, and de-duplicates it against the backstop', () => {
+    const ai = { suggestions: [], warnings: [{ kind: 'missing-attachment', message: 'Mentions one.' }, { kind: 'bogus', message: 'x' }] }
+    expect(readWarnings(ai, 'See attached.', 0)).toEqual([{ kind: 'missing-attachment', message: 'Mentions one.' }])
+  })
+
+  it('adds the backstop warning when the checker said nothing, and only when nothing is attached', () => {
+    const quiet = { suggestions: [] }
+    expect(readWarnings(quiet, 'See attached.', 0)).toEqual([
+      { kind: 'missing-attachment', message: 'This email mentions an attachment, but nothing is attached.' },
+    ])
+    expect(readWarnings(quiet, 'See attached.', 1)).toEqual([])
+    expect(readWarnings(quiet, 'See attached.', undefined)).toEqual([])
+    expect(readWarnings(quiet, 'Hello.', 0)).toEqual([])
+  })
+
+  it('still warns when the checker is an old one that sends no warnings', async () => {
+    install({ label: 'AI', isEnabled: async () => true, proofread: async () => ({ suggestions: [] }) })
+    const out = await proofreadEmail({ text: 'Please see the attached.', attachmentCount: 0 })
+    expect(out.warnings).toHaveLength(1)
   })
 })

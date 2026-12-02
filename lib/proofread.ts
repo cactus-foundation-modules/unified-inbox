@@ -2,10 +2,14 @@ import { prisma } from '@/lib/db/prisma'
 import { INSTALLED_MODULE_WHERE } from '@/lib/modules/live-status'
 import {
   MAX_PROOFREAD_SUGGESTIONS,
+  MISSING_ATTACHMENT_MESSAGE,
   ProofreadAnswer,
   ProofreadSuggestionSchema,
+  ProofreadWarningSchema,
   type ProofreadSuggestion,
+  type ProofreadWarning,
 } from './proofread-schema'
+import { mentionsAttachment } from './proofread-attachment'
 
 // The spelling and grammar check that runs when somebody presses Send on an
 // email, as far as THIS module is concerned: find whoever offers one, ask it,
@@ -30,10 +34,18 @@ export const PROOFREAD_TIMEOUT_MS = 22_000
 
 /** What a publisher at `ai.proofreader` looks like. Stated here rather than
  *  imported, which is the point of an extension point. */
+export type ProofreaderInput = {
+  text: string
+  subject?: string | null
+  attachmentCount?: number
+  attachmentNames?: string[]
+  checkSubject?: boolean
+}
+
 export type Proofreader = {
   label: string
   isEnabled(): Promise<boolean>
-  proofread(input: { text: string; subject?: string | null }): Promise<unknown>
+  proofread(input: ProofreaderInput): Promise<unknown>
 }
 
 /** A failure with something a person can be told and a status to tell it with. */
@@ -98,7 +110,11 @@ export async function proofreadingAvailable(): Promise<boolean> {
 }
 
 /** The suggestions worth showing from whatever came back, each judged alone. */
-export function readSuggestions(answer: unknown, checkedText: string): ProofreadSuggestion[] {
+export function readSuggestions(
+  answer: unknown,
+  checkedText: string,
+  checkedSubject: string | null = null,
+): ProofreadSuggestion[] {
   const parsed = ProofreadAnswer.safeParse(answer)
   if (!parsed.success) throw new ProofreadError('The check came back in a form that could not be read.')
   const seen = new Set<string>()
@@ -106,18 +122,39 @@ export function readSuggestions(answer: unknown, checkedText: string): Proofread
   for (const raw of parsed.data.suggestions) {
     const one = ProofreadSuggestionSchema.safeParse(raw)
     if (!one.success) continue
-    const { original, replacement } = one.data
+    const { original, replacement, field } = one.data
     if (original.trim() === '' || original === replacement) continue
-    // Only what is really in the email. A tidied-up quotation would be applied
-    // to nothing, and shown to somebody as if it would be.
-    if (!checkedText.includes(original)) continue
-    const key = `${original}\u0000${replacement}`
+    // Only what is really in the email, or in the subject if that is what it
+    // says it is about and the subject was sent. A tidied-up quotation would be
+    // applied to nothing, and shown to somebody as if it would be.
+    const target = field === 'subject' ? checkedSubject : checkedText
+    if (target === null || !target.includes(original)) continue
+    const key = `${field}\u0000${original}\u0000${replacement}`
     if (seen.has(key)) continue
     seen.add(key)
-    kept.push({ original, replacement, reason: one.data.reason.trim() })
+    kept.push({ original, replacement, reason: one.data.reason.trim(), field })
     if (kept.length >= MAX_PROOFREAD_SUGGESTIONS) break
   }
   return kept
+}
+
+/** The warnings worth showing: the checker's own, each judged alone, plus the
+ *  plain-code backstop for a promised attachment that is not there. One of each
+ *  kind at most. */
+export function readWarnings(answer: unknown, text: string, attachmentCount: number | undefined): ProofreadWarning[] {
+  const out: ProofreadWarning[] = []
+  const parsed = ProofreadAnswer.safeParse(answer)
+  if (parsed.success) {
+    for (const raw of parsed.data.warnings ?? []) {
+      const one = ProofreadWarningSchema.safeParse(raw)
+      if (one.success && !out.some((w) => w.kind === one.data.kind)) out.push(one.data)
+    }
+  }
+  // Only when the composer said for certain that nothing is attached.
+  if (attachmentCount === 0 && !out.some((w) => w.kind === 'missing-attachment') && mentionsAttachment(text)) {
+    out.push({ kind: 'missing-attachment', message: MISSING_ATTACHMENT_MESSAGE })
+  }
+  return out
 }
 
 function plainMessage(err: unknown): string {
@@ -132,23 +169,36 @@ function plainMessage(err: unknown): string {
  * show.
  */
 export async function proofreadEmail(
-  input: { text: string; subject?: string | null },
+  input: ProofreaderInput,
   timeoutMs: number = PROOFREAD_TIMEOUT_MS,
-): Promise<{ suggestions: ProofreadSuggestion[] }> {
-  if (input.text.trim() === '') return { suggestions: [] }
+): Promise<{ suggestions: ProofreadSuggestion[]; warnings: ProofreadWarning[] }> {
+  // Nothing written is a clean answer, but a promised file is still worth saying.
+  if (input.text.trim() === '') return { suggestions: [], warnings: [] }
 
   const proofreader = await findProofreader()
   if (!proofreader) throw new ProofreadError('Nothing on this site is set up to check emails at the moment.', 409)
 
+  // Only what was given: an older checker has never heard of the extra fields,
+  // and an exact match on the call is what its tests are written against.
+  const subject = input.subject?.trim() ? input.subject.trim() : null
+  const checkSubject = input.checkSubject === true && subject !== null
+  const call: ProofreaderInput = { text: input.text, subject: input.subject ?? null }
+  if (input.attachmentCount !== undefined) call.attachmentCount = input.attachmentCount
+  if (input.attachmentNames !== undefined) call.attachmentNames = input.attachmentNames
+  if (checkSubject) call.checkSubject = true
+
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const answer = await Promise.race([
-      proofreader.proofread({ text: input.text, subject: input.subject ?? null }),
+      proofreader.proofread(call),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new ProofreadError('The check took too long.', 504)), timeoutMs)
       }),
     ])
-    return { suggestions: readSuggestions(answer, input.text) }
+    return {
+      suggestions: readSuggestions(answer, input.text, checkSubject ? subject : null),
+      warnings: readWarnings(answer, input.text, input.attachmentCount),
+    }
   } catch (err) {
     if (err instanceof ProofreadError) throw err
     console.error('[unified-inbox] the proofreader failed', err)

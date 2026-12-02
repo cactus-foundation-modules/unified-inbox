@@ -39,8 +39,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { suggestions } = await proofreadEmail(parsed.data)
-    return NextResponse.json({ suggestions }, { headers: NO_STORE })
+    const { suggestions, warnings } = await proofreadEmail(parsed.data)
+    return NextResponse.json({ suggestions, warnings }, { headers: NO_STORE })
   } catch (err) {
     if (err instanceof ProofreadError) return errorResponse(err.message, err.status)
     console.error('[unified-inbox] proofread route failed', err)
