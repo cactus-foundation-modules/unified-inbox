@@ -8,6 +8,8 @@ import {
   draftPreview,
   htmlHasWriting,
   draftRecipientLabel,
+  draftToLine,
+  draftDerivedSubject,
   draftSubjectLabel,
   isWorthSaving,
   splitAddresses,
@@ -68,6 +70,39 @@ describe('draftRecipientLabel', () => {
   it('says a reply carries its recipients on the conversation', () => {
     expect(draftRecipientLabel({ to: [], threadId: 'thr_1' })).toBe('A reply')
     expect(draftRecipientLabel({ to: [], threadId: null })).toBe('No recipient yet')
+  })
+
+  it('says a forward with nobody typed in has no recipient, not that it is a reply', () => {
+    expect(draftRecipientLabel({ to: [], threadId: 'thr_1', mode: 'forward' })).toBe('No recipient yet')
+  })
+
+  it('names who a reply with nobody typed in will reach, when it is known', () => {
+    expect(draftRecipientLabel({ to: [], threadId: 'thr_1', mode: 'reply', answersTo: 'jo@example.com' }))
+      .toBe('Reply to jo@example.com')
+    expect(draftRecipientLabel({ to: [], threadId: 'thr_1', mode: 'reply-all', answersTo: null }))
+      .toBe('A reply')
+    // What was typed always wins over what would be worked out.
+    expect(draftRecipientLabel({ to: ['x@example.com'], threadId: 'thr_1', mode: 'reply', answersTo: 'jo@example.com' }))
+      .toBe('x@example.com')
+  })
+})
+
+describe('draftToLine', () => {
+  it('lists what was typed, then who a reply will reach, then admits nobody', () => {
+    expect(draftToLine({ to: ['a@x.com', 'b@x.com'], mode: 'reply' })).toBe('To a@x.com, b@x.com')
+    expect(draftToLine({ to: [], mode: 'reply', answersTo: 'jo@example.com' })).toBe('To jo@example.com')
+    expect(draftToLine({ to: [], mode: 'forward', answersTo: 'jo@example.com' })).toBe('To nobody yet')
+    expect(draftToLine({ to: [], mode: 'reply' })).toBe('To nobody yet')
+  })
+})
+
+describe('draftDerivedSubject', () => {
+  it('gives the subject the email will go out under, or null rather than a placeholder', () => {
+    const reply = { subject: null, mode: 'reply' as const, threadId: 't1', answersSubject: 'MEAVO pods' }
+    expect(draftDerivedSubject(reply)).toBe('Re: MEAVO pods')
+    expect(draftDerivedSubject({ ...reply, subject: 'Typed' })).toBe('Typed')
+    expect(draftDerivedSubject({ ...reply, answersSubject: null })).toBeNull()
+    expect(draftDerivedSubject({ subject: null, mode: 'new', threadId: null })).toBeNull()
   })
 })
 

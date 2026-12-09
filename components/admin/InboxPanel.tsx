@@ -78,7 +78,7 @@ import { isSideText } from '@/modules/unified-inbox/lib/text-rules'
 import { attachableKinds, loadContext, loadHints } from '@/modules/unified-inbox/lib/adapters'
 import { defaultLinkKind } from '@/modules/unified-inbox/lib/link-kinds'
 import { modulesForInbox } from '@/modules/unified-inbox/lib/module-senders'
-import { draftBodyText, forComposer } from '@/modules/unified-inbox/lib/drafts'
+import { draftBodyText, draftDerivedSubject, forComposer } from '@/modules/unified-inbox/lib/drafts'
 import { canAddProducts as canAddProductsFor, resolveProducts } from '@/modules/unified-inbox/lib/products'
 import { publicRecordUrls } from '@/modules/unified-inbox/lib/record-urls'
 import { addressesForPerson, buildContextQuery } from '@/modules/unified-inbox/lib/identity'
@@ -1228,11 +1228,20 @@ export async function UnifiedInboxPanel({
       // so that is what it opens on. Otherwise it is the last message of any
       // kind - a colleague's note included, since a note is the most recent
       // thing said about the conversation whether or not it was sent anywhere.
-      const openOnMessage = settings.newestFirst
+      //
+      // An address that names a message (`?message=`) beats all of that, in
+      // either order: a mention, a sent row or a search hit is a pointer at ONE
+      // message, and landing at the top of the conversation instead is exactly
+      // the complaint. Only honoured when the message is really in this
+      // conversation, so a stale or mistyped id falls back to the rules above.
+      const namedMessage = params.messageId
+        ? messages.find((m) => m.id === params.messageId) ?? null
+        : null
+      const openOnMessage = namedMessage ?? (settings.newestFirst
         ? null
         : (wasUnread ? [...messages].reverse().find((m) => m.direction === 'in') : null)
           ?? messages[messages.length - 1]
-          ?? null
+          ?? null)
 
       // Never a text, which has no address to reply to: a customer's text
       // filed here (lib/text-links.ts) is answered with a text from its own
@@ -1707,6 +1716,7 @@ export async function UnifiedInboxPanel({
             authorName: other.authorName ?? staffById[other.authorUserId] ?? 'A colleague',
             mode: other.mode,
             to: other.to,
+            answersTo: other.answersTo ?? null,
             // Plain words, the way the read-only view beside a Drafts folder
             // shows them. Never the markup: it is somebody's unfinished writing,
             // shown to be read rather than to be sent.
@@ -1721,7 +1731,9 @@ export async function UnifiedInboxPanel({
             id: held.id,
             threadId: held.threadId,
             to: held.to,
-            subject: held.subject,
+            // What it was set to go out as, not what was typed: a reply keeps
+            // no subject of its own, and the warning would otherwise name none.
+            subject: draftDerivedSubject(held),
             // A Date in props arrives at a client component as an empty object,
             // and this pane is rendered on the server for one that is not - so
             // it makes the trip as a string either way.

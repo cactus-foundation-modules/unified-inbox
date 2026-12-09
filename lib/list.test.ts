@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   landingInboxParam,
   buildSearchHref,
+  EMPTY_SEARCH,
   channelGlyph,
   channelLabel,
   chooseSendingInbox,
@@ -293,6 +294,29 @@ describe('inboxHref', () => {
   it('drops anything set to null, which is how a filter is cleared', () => {
     const href = inboxHref('/hq/inbox', { tab: 'unified-inbox', id: 'x' }, { id: null })
     expect(href).toBe('/hq/inbox?tab=unified-inbox')
+  })
+
+  it('drops the message when it moves to a different conversation, unless told which', () => {
+    const current = { tab: 'unified-inbox', id: 'a', message: 'm1' }
+    expect(inboxHref('/hq/inbox', current, { id: 'b' })).toBe('/hq/inbox?tab=unified-inbox&id=b')
+    expect(inboxHref('/hq/inbox', current, { id: null })).toBe('/hq/inbox?tab=unified-inbox')
+    expect(inboxHref('/hq/inbox', current, { id: 'b', message: 'm9' }))
+      .toBe('/hq/inbox?tab=unified-inbox&id=b&message=m9')
+    // Same conversation, something else changed: the message stays put.
+    expect(inboxHref('/hq/inbox', current, { page: '2' })).toContain('message=m1')
+  })
+})
+
+describe('parseInboxParams, on the message to open on', () => {
+  it('reads ?message= and is null without it', () => {
+    expect(parseInboxParams({ id: 'a', message: 'm1' }).messageId).toBe('m1')
+    expect(parseInboxParams({ id: 'a' }).messageId).toBeNull()
+    expect(parseInboxParams({ id: 'a', message: '' }).messageId).toBeNull()
+  })
+
+  it('is cleared by a new search, which opens nothing', () => {
+    const href = buildSearchHref('/hq/inbox', { id: 'a', message: 'm1' }, { ...EMPTY_SEARCH, q: 'invoice' })
+    expect(href).not.toContain('message=')
   })
 })
 

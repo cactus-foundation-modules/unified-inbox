@@ -144,6 +144,12 @@ export type Draft = {
    *  works one out from this. Null on a new message, and on a draft read by a
    *  query that does not ask for it. */
   answersSubject?: string | null
+  /** Who a reply with nothing typed in its To line will reach, read the same
+   *  way and for the same reason as `answersSubject`: the list can then say
+   *  "Reply to jo@example.com" instead of a shrug. Null on a new message or a
+   *  forward, where the send takes nothing from the conversation, and when the
+   *  query did not ask. */
+  answersTo?: string | null
   createdAt: Date
   updatedAt: Date
 }

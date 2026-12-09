@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db/prisma'
 import { encryptSecret, tryDecryptSecret } from '@/lib/crypto/secrets'
 import { emailEngagementFor, emptyEngagement, type EmailEngagement } from '@/lib/email/tracking/events'
-import { normaliseAddress } from './addresses'
+import { isValidAddress, normaliseAddress } from './addresses'
 import { addressKey } from './contacts'
 import { preferContactName } from './people'
 import { mintPushToken } from './push-checks'
@@ -2858,6 +2858,11 @@ export type ThreadListRow = {
   participantName: string | null
   participantAddress: string | null
   hasAttachments: boolean
+  /** The newest message the search words actually matched, when the list is a
+   *  search and one did. Lets a hit open the conversation on the message that
+   *  was found rather than at the top of a long thread. Null when nobody is
+   *  searching, and when the conversation was found by its subject alone. */
+  matchedMessageId?: string | null
 }
 
 /**
@@ -3542,8 +3547,28 @@ function threadListQuery(
   oldestFirst = false,
   /** Whose list it is, so a discussion they closed reads as done to them. */
   viewerUserId: string | null = null,
+  /** The words searched for, when this list is a search. Only then is the
+   *  message that matched looked up - an ordinary list pays nothing for it. */
+  search: string | null = null,
 ): Prisma.Sql {
   const order = oldestFirst ? THREAD_LIST_ORDER_OLDEST : THREAD_LIST_ORDER
+  const q = search?.trim()
+  // The newest message of each row that the words matched, by the same test
+  // the WHERE clause applied to find the conversation (the full-text index,
+  // and the To/Cc line for a lone address). Asked of the page's 25 rows only,
+  // like the other joins here, so it costs a handful of index probes.
+  const hitColumn = q ? Prisma.sql`, hit."id" AS "matched_message_id"` : Prisma.empty
+  const hitJoin = q
+    ? Prisma.sql`
+      LEFT JOIN LATERAL (
+        SELECT mh."id"
+          FROM "uin_messages" mh
+         WHERE mh."thread_id" = t."id"
+           AND (${SEARCH_VECTOR} @@ ${searchQuery(q)}${searchRecipientsHit(q, 'mh')})
+         ORDER BY mh."sent_at" DESC, mh."id" DESC
+         LIMIT 1
+      ) hit ON true`
+    : Prisma.empty
   return Prisma.sql`
     SELECT t."id", t."inbox_id", t."person_id", t."channel", t."provider_module", t."subject",
            COALESCE(pv."preview", t."preview") AS "preview",
@@ -3564,7 +3589,7 @@ function threadListQuery(
            lm."from_phone"       AS "last_from_phone",
            lm."to_addresses"     AS "last_to",
            lm."direction"        AS "last_direction_message",
-           lm."has_attachments"  AS "last_has_attachments"
+           lm."has_attachments"  AS "last_has_attachments"${hitColumn}
       FROM (
         SELECT t.* FROM "uin_threads" t
          WHERE ${Prisma.join(where, ' AND ')}
@@ -3590,7 +3615,7 @@ function threadListQuery(
          WHERE m."thread_id" = t."id" AND m."direction" <> 'note'
          ORDER BY m."sent_at" DESC, m."created_at" DESC
          LIMIT 1
-      ) pv ON true
+      ) pv ON true${hitJoin}
      ORDER BY ${order}`
 }
 
@@ -3644,7 +3669,16 @@ function mapThreadListRow(r: Record<string, unknown>): ThreadListRow {
         : (to[0] ?? (r.last_from_phone as string | null) ?? null),
     }),
     hasAttachments: !!r.last_has_attachments,
+    matchedMessageId: (r.matched_message_id as string | null) ?? null,
   }
+}
+
+/** The To/Cc half of the search test, for a single address typed into the box
+ *  (see the recipients note in filterClauses), as an OR to append to the
+ *  full-text test on the message aliased `alias`. Empty for anything else. */
+function searchRecipientsHit(q: string, alias: string): Prisma.Sql {
+  if (/\s/.test(q) || !q.includes('@')) return Prisma.empty
+  return Prisma.sql` OR array_to_string(${Prisma.raw(`"${alias}"."to_addresses"`)} || ${Prisma.raw(`"${alias}"."cc_addresses"`)}, ' ') ILIKE ${likeContains(q)}`
 }
 
 export async function listThreads(f: ThreadListFilters): Promise<ThreadListRow[]> {
@@ -3654,7 +3688,7 @@ export async function listThreads(f: ThreadListFilters): Promise<ThreadListRow[]
   const where = [visible, ...filterClauses(f)]
   const offset = Math.max(0, (f.page - 1) * f.perPage)
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>(
-    threadListQuery(where, f.perPage, offset, f.oldestFirst ?? false, f.viewerUserId),
+    threadListQuery(where, f.perPage, offset, f.oldestFirst ?? false, f.viewerUserId, f.search ?? null),
   )
   return rows.map(mapThreadListRow)
 }
@@ -4649,6 +4683,10 @@ export type MentionRow = {
   note: string | null
   byUserId: string | null
   createdAt: Date
+  /** The message the ask was made on, when it named one, so the row can open
+   *  the conversation on it rather than at the top. Null for an ask made on the
+   *  conversation as a whole, or whose message has since gone. */
+  messageId: string | null
   /** The conversation it is about, in the little a row needs to say which. */
   subject: string | null
   channel: string
@@ -4671,6 +4709,7 @@ function mapMentionRow(r: Record<string, unknown>): MentionRow {
     note: (r.note as string | null) ?? null,
     byUserId: (r.by_user_id as string | null) ?? null,
     createdAt: r.created_at as Date,
+    messageId: (r.message_id as string | null) ?? null,
     subject: (r.subject as string | null) ?? null,
     channel: r.channel as string,
     inboxId: (r.inbox_id as string | null) ?? null,
@@ -4730,7 +4769,7 @@ export async function listMentions(f: {
   const offset = Math.max(0, (f.page - 1) * f.perPage)
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
     SELECT x."id", x."thread_id", x."status", x."snooze_until", x."note", x."by_user_id",
-           x."created_at",
+           x."created_at", x."message_id",
            t."subject", t."channel", t."inbox_id", t."provider_module", t."last_message_at",
            t."contact_name", t."contact_address",
            lm."from_name"    AS "last_from_name",
@@ -4801,7 +4840,7 @@ export async function openMentionCount(userId: string): Promise<number> {
 export async function mentionForThread(userId: string, threadId: string): Promise<MentionRow | null> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
     SELECT x."id", x."thread_id", x."status", x."snooze_until", x."note", x."by_user_id",
-           x."created_at",
+           x."created_at", x."message_id",
            t."subject", t."channel", t."inbox_id", t."provider_module", t."last_message_at",
            t."contact_name", t."contact_address",
            NULL::text AS "last_from_name", NULL::text AS "last_from_address",
@@ -4916,6 +4955,14 @@ function isDraftProduct(value: unknown): value is DraftProduct {
     && typeof row.id === 'string' && row.id.length > 0
 }
 
+/** The address a reply would go to, or null when the query found none or found
+ *  one the send would refuse - a label must never name something that bounces. */
+function validAnswersTo(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  const address = normaliseAddress(raw)
+  return isValidAddress(address) ? address : null
+}
+
 function mapDraft(r: Record<string, unknown>): Draft {
   const mode = r.mode as DraftMode
   return {
@@ -4960,6 +5007,7 @@ function mapDraft(r: Record<string, unknown>): Draft {
     heldByThreadId: (r.held_by_thread_id as string | null) ?? null,
     heldAt: (r.held_at as Date | null) ?? null,
     answersSubject: (r.answers_subject as string | null | undefined) ?? null,
+    answersTo: validAnswersTo(r.answers_to),
     createdAt: r.created_at as Date,
     updatedAt: r.updated_at as Date,
   }
@@ -5014,6 +5062,43 @@ const DRAFT_ANSWERS_SUBJECT = Prisma.sql`(
    WHERE t."id" = d."thread_id"
 ) AS "answers_subject"`
 
+/** Who a reply with nobody typed into its To line will actually reach, as an
+ *  extra column beside the subject above. Same message choice as the send (the
+ *  one named, else the newest that is neither a note nor a text) and the same
+ *  rule as replyRecipients in lib/compose.ts: the sender is the Reply-To, else
+ *  the From; when that message is one WE sent (its From or Reply-To is one of
+ *  our own inbox addresses) the reply goes to whoever it went to, leaving our
+ *  own addresses out, and only falls back to the sender when nobody else is on
+ *  it. Null when the chosen message is not an email, so a chat handle is never
+ *  named as an address. The address-validity check is left to mapDraft, which
+ *  has isValidAddress. */
+const DRAFT_ANSWERS_TO = Prisma.sql`(
+  SELECT CASE
+    WHEN x."channel" <> 'email' OR x."prim" = '' THEN NULL
+    WHEN EXISTS (
+      SELECT 1 FROM "uin_inboxes" i WHERE lower(i."address") IN (x."prim", x."frm")
+    ) THEN COALESCE((
+      SELECT lower(btrim(a.addr)) FROM unnest(x."to_addresses") AS a(addr)
+       WHERE position('@' in a.addr) > 0
+         AND NOT EXISTS (
+           SELECT 1 FROM "uin_inboxes" i WHERE lower(i."address") = lower(btrim(a.addr))
+         )
+       LIMIT 1), x."prim")
+    ELSE x."prim"
+  END
+    FROM (
+      SELECT m."channel", m."to_addresses",
+             lower(btrim(COALESCE(NULLIF(btrim(m."reply_to"), ''), m."from_address", ''))) AS "prim",
+             lower(btrim(COALESCE(m."from_address", ''))) AS "frm"
+        FROM "uin_messages" m
+       WHERE m."thread_id" = d."thread_id"
+         AND m."direction" <> 'note'
+         AND m."channel" <> 'sms'
+       ORDER BY (m."id" = d."in_reply_to_message_id") DESC NULLS LAST, m."sent_at" DESC
+       LIMIT 1
+    ) x
+) AS "answers_to"`
+
 /** A message with a time on it that has not been and gone: waiting for its
  *  moment, or being posted this second. These are the Scheduled folder, and
  *  they are deliberately NOT in Drafts - a message somebody has already decided
@@ -5037,7 +5122,7 @@ export async function listDrafts(
   inboxIds: string[] | null = null,
 ): Promise<Draft[]> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT}, ${DRAFT_ANSWERS_TO} FROM "uin_drafts" d
      WHERE ${draftScope(userId, inboxIds)} AND ${DRAFT_NOT_WAITING}
      ORDER BY d."updated_at" DESC
      LIMIT 200
@@ -5056,7 +5141,7 @@ export async function listScheduledDrafts(
   inboxIds: string[] | null = null,
 ): Promise<Draft[]> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT}, ${DRAFT_ANSWERS_TO} FROM "uin_drafts" d
      WHERE ${draftScope(userId, inboxIds)} AND ${DRAFT_WAITING}
      ORDER BY d."send_at" ASC
      LIMIT 200
@@ -5403,7 +5488,7 @@ export async function countSentMessages(
  *  a draft id guessed in the address bar finds nothing rather than something. */
 export async function getDraft(id: string, userId: string): Promise<Draft | null> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT}, ${DRAFT_ANSWERS_TO} FROM "uin_drafts" d
      WHERE d."id" = ${id} AND ${draftScope(userId)}
      LIMIT 1
   `
@@ -5432,7 +5517,7 @@ export async function getDraftInInbox(
   inboxId: string,
 ): Promise<Draft | null> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT}, ${DRAFT_ANSWERS_TO} FROM "uin_drafts" d
      WHERE d."id" = ${id}
        AND d."author_user_id" = ${authorUserId}
        AND d."inbox_id" = ${inboxId}
@@ -5457,7 +5542,7 @@ export async function getDraftOfColleague(
 ): Promise<Draft | null> {
   if (readableInboxIds.length === 0) return null
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT}, ${DRAFT_ANSWERS_TO} FROM "uin_drafts" d
      WHERE d."id" = ${id}
        AND d."author_user_id" = ${authorUserId}
        AND d."inbox_id" = ANY(${readableInboxIds}::text[])
@@ -5481,7 +5566,7 @@ export async function draftsOnThreadByOthers(
   userId: string,
 ): Promise<(Draft & { authorName: string | null })[]> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.*, COALESCE(u."displayName", u."username") AS "author_name"
+    SELECT d.*, ${DRAFT_ANSWERS_TO}, COALESCE(u."displayName", u."username") AS "author_name"
       FROM "uin_drafts" d
       LEFT JOIN "User" u ON u."id" = d."author_user_id"
      WHERE d."thread_id" = ${threadId}
@@ -5499,7 +5584,7 @@ export async function draftsOnThreadByOthers(
  *  other's. */
 export async function draftForThread(threadId: string, userId: string): Promise<Draft | null> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT}, ${DRAFT_ANSWERS_TO} FROM "uin_drafts" d
      WHERE d."thread_id" = ${threadId} AND ${draftScope(userId)}
      ORDER BY d."updated_at" DESC
      LIMIT 1
@@ -5889,7 +5974,7 @@ export async function holdScheduledDrafts(input: {
  *  had one waiting. */
 export async function draftsHeldByThread(threadId: string, userId: string): Promise<Draft[]> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT}, ${DRAFT_ANSWERS_TO} FROM "uin_drafts" d
      WHERE d."held_by_thread_id" = ${threadId} AND ${draftScope(userId)}
      ORDER BY d."held_at" DESC
      LIMIT 20

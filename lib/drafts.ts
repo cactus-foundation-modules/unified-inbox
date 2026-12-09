@@ -57,10 +57,54 @@ export function isWorthSaving(draft: {
 export function draftRecipientLabel(draft: {
   to: string[]
   threadId: string | null
+  mode?: DraftMode
+  answersTo?: string | null
 }): string {
   if (draft.to.length === 1) return draft.to[0]!
   if (draft.to.length > 1) return `${draft.to[0]!} and ${draft.to.length - 1} other${draft.to.length > 2 ? 's' : ''}`
-  return draft.threadId ? 'A reply' : 'No recipient yet'
+  // A forward takes nobody off the conversation (prepareSend fills the To line
+  // in for a reply or reply-all only), so one with nobody typed in has no
+  // recipient at all - not "a reply".
+  if (draft.mode === 'forward') return 'No recipient yet'
+  if (!draft.threadId) return 'No recipient yet'
+  // A reply with nobody typed in goes to whoever the message answered came
+  // from, which the query works out; say so when it is known.
+  return draft.answersTo ? `Reply to ${draft.answersTo}` : 'A reply'
+}
+
+/** The "To ..." line on somebody else's unfinished draft. The same question as
+ *  draftRecipientLabel from the other side of the screen: a reply with nobody
+ *  typed in is not going to "nobody", it is going to whoever it answers. */
+export function draftToLine(draft: {
+  to: string[]
+  mode?: string
+  answersTo?: string | null
+}): string {
+  if (draft.to.length > 0) return `To ${draft.to.join(', ')}`
+  if (draft.answersTo && (draft.mode === 'reply' || draft.mode === 'reply-all')) {
+    return `To ${draft.answersTo}`
+  }
+  return 'To nobody yet'
+}
+
+/** The subject the email will go out under, or null when there is nothing
+ *  honest to say: a new message with none typed, or a reply whose message has
+ *  no subject we have read. For a sentence that quotes it ("X was set to go
+ *  out"), where "(no subject)" in quotation marks would read as though that
+ *  were its name. */
+export function draftDerivedSubject(draft: {
+  subject: string | null
+  mode?: DraftMode
+  threadId?: string | null
+  answersSubject?: string | null
+}): string | null {
+  const subject = (draft.subject ?? '').trim()
+  if (subject) return subject
+  if (!draft.threadId || !draft.mode || draft.mode === 'new') return null
+  if (!(draft.answersSubject ?? '').trim()) return null
+  return draft.mode === 'forward'
+    ? forwardSubject(draft.answersSubject)
+    : replySubject(draft.answersSubject)
 }
 
 /** What the email will be called. Its own subject if somebody typed one;

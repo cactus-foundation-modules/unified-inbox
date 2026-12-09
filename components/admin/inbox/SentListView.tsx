@@ -94,7 +94,7 @@ export function SentListView({
             <li key={row.id}>
               <Link
                 className="uin-row"
-                href={inboxHref(base, params, { id: row.threadId })}
+                href={inboxHref(base, params, { id: row.threadId, message: row.id })}
                 aria-current={row.threadId === openThreadId ? 'true' : undefined}
               >
                 <span className="uin-row-main">

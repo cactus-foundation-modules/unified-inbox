@@ -117,11 +117,15 @@ export async function POST(request: Request) {
       return errorResponse('There is nothing written in it to send.', 400)
     }
     // A reply takes its recipients and its subject off the conversation when
-    // its time comes, so only a message starting one has to carry them now.
-    if (!thread) {
+    // its time comes, so only a message starting one has to carry them now. A
+    // forward takes no recipients from it (prepareSend fills them in for a
+    // reply and a reply-all only): it is going to somebody the conversation
+    // has never heard of, so it has to say who. Its subject, like a reply's,
+    // is worked out from the message it forwards.
+    if (!thread || body.mode === 'forward') {
       if (to.length === 0) return errorResponse('Say who it is going to.', 400)
-      if (!body.subject?.trim()) return errorResponse('Give the message a subject.', 400)
     }
+    if (!thread && !body.subject?.trim()) return errorResponse('Give the message a subject.', 400)
   }
 
   const draft = await saveDraft({

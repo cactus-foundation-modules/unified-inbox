@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import crypto from 'node:crypto'
-import { isAccountSecurityMail, isPrivateAddress, signBody, bodyFor } from './webhooks'
+import { isAccountSecurityMail, isPrivateAddress, signBody, bodyFor, conversationUrl } from './webhooks'
 import { headerProblem, literalProblem } from './webhook-validation'
 import { chooseCredentials } from './webhooks-db'
 import type { Webhook } from './webhook-types'
@@ -34,6 +34,22 @@ function hook(over: Partial<Webhook> = {}): Webhook {
     ...over,
   }
 }
+
+describe('conversationUrl', () => {
+  it('opens the conversation on the admin path the site is set to', () => {
+    expect(conversationUrl('https://site.example/', 'hq', 't1', 'i1'))
+      .toBe('https://site.example/hq/inbox?tab=unified-inbox&inbox=i1&id=t1')
+  })
+
+  it('uses the default admin path when none is set, and omits an unrouted inbox', () => {
+    expect(conversationUrl('https://site.example', null, 't1', null))
+      .toBe('https://site.example/cactus-admin/inbox?tab=unified-inbox&id=t1')
+  })
+
+  it('is null when the site address is not known', () => {
+    expect(conversationUrl('', 'hq', 't1', null)).toBeNull()
+  })
+})
 
 describe('isPrivateAddress', () => {
   it('refuses the addresses a webhook must never reach', () => {

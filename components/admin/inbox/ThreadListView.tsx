@@ -309,7 +309,7 @@ export function ThreadListView({
     anchorRef.current = rows.findIndex((r) => r.id === top)
     dropSelection()
     setOpening({ id: top, from: openThreadId })
-    router.push(inboxHref(base, params, { id: top }))
+    router.push(inboxHref(base, params, { id: top, message: rows.find((r) => r.id === top)?.matchedMessageId ?? null }))
   }, [base, clearPicked, dropSelection, openThreadId, params, picked, router, rows])
 
   /** Back to the list with nothing open on it. */
@@ -325,8 +325,9 @@ export function ThreadListView({
     setSelected([])
     if (id === shownOpenId) return
     setOpening({ id, from: openThreadId })
-    router.push(inboxHref(base, params, { id }))
-  }, [base, openThreadId, params, router, setSelected, shownOpenId])
+    // A search hit opens on the message that was found, the same as its link.
+    router.push(inboxHref(base, params, { id, message: rows.find((r) => r.id === id)?.matchedMessageId ?? null }))
+  }, [base, openThreadId, params, router, rows, setSelected, shownOpenId])
 
   /** Settle a new pick. On a desk a pick of exactly one is not a pick at all -
    *  it is the open conversation, so it opens, and the pane, the highlight and
@@ -1145,7 +1146,7 @@ export function ThreadListView({
             >
               <Link
                 className={`uin-row${row.unread ? ' uin-row-unread' : ''}`}
-                href={inboxHref(base, params, { id: row.id })}
+                href={inboxHref(base, params, { id: row.id, message: row.matchedMessageId ?? null })}
                 aria-current={open ? 'true' : undefined}
                 data-opening={openingId === row.id ? 'true' : undefined}
                 onClick={(e) => onRowClick(e, row.id, index)}

@@ -97,7 +97,7 @@ export async function notifyMentions(input: {
       type: 'message',
       dedupeKey: `unified-inbox:mention:${input.threadId}:${person.id}`,
       title: `${person.displayName || person.username} was asked about a conversation`,
-      link: `/inbox?tab=unified-inbox&id=${encodeURIComponent(input.threadId)}`,
+      link: `/inbox?tab=unified-inbox&id=${encodeURIComponent(input.threadId)}${input.messageId ? `&message=${encodeURIComponent(input.messageId)}` : ''}`,
       actionLabel: 'Open the conversation',
     })
   }

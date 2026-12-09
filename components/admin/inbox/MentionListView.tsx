@@ -114,7 +114,7 @@ export function MentionListView({
             <li key={row.id} className="uin-list-item uin-ask-item">
               <Link
                 className={`uin-row${row.status === 'open' ? ' uin-row-unread' : ''}`}
-                href={inboxHref(base, params, { id: row.threadId })}
+                href={inboxHref(base, params, { id: row.threadId, ...(row.messageId ? { message: row.messageId } : {}) })}
                 aria-current={open ? 'true' : undefined}
               >
                 <span className="uin-row-main">

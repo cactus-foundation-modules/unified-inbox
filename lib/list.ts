@@ -150,6 +150,11 @@ export type InboxParams = {
   page: number
   /** The conversation open on the right, if any. */
   threadId: string | null
+  /** The one message in that conversation to open on, if the address names one.
+   *  Where a mention, a sent row or a search hit points: at the message itself
+   *  rather than at the top of whatever it is in. Only means anything beside
+   *  `threadId`, and only if that conversation holds it. */
+  messageId: string | null
   /** Composing a brand new message rather than answering one. */
   composing: boolean
   /** Which of the four the compose button was asked for. An email unless the
@@ -320,6 +325,7 @@ export function parseInboxParams(sp: Record<string, string> = {}): InboxParams {
     before: calendarDate(sp.before),
     page: Math.max(1, parseInt(sp.page ?? '1', 10) || 1),
     threadId: sp.id ? sp.id : null,
+    messageId: sp.message ? sp.message : null,
     composing: parseComposeKind(sp.compose) !== null,
     composeKind: parseComposeKind(sp.compose) ?? 'email',
     draftId: sp.draft ? sp.draft : null,
@@ -337,7 +343,13 @@ export function inboxHref(
   changes: Record<string, string | null>,
 ): string {
   const params = new URLSearchParams()
-  for (const [k, v] of Object.entries({ ...current, ...changes })) {
+  // A message belongs to the conversation it was named beside. Pointing at a
+  // different conversation (or closing this one) without saying which message
+  // would otherwise carry the old one along, so it is dropped unless the same
+  // call sets it.
+  const merged: Record<string, string | null> = { ...current, ...changes }
+  if ('id' in changes && changes.id !== current.id && !('message' in changes)) merged.message = null
+  for (const [k, v] of Object.entries(merged)) {
     if (v === null || v === undefined || v === '') continue
     params.set(k, String(v))
   }
@@ -402,7 +414,7 @@ export function buildSearchHref(
   current: Record<string, string>,
   request: SearchRequest,
 ): string {
-  const cleared = { page: null, id: null, person: null, compose: null, draft: null }
+  const cleared = { page: null, id: null, message: null, person: null, compose: null, draft: null }
   const value = (raw: string) => {
     const trimmed = raw.trim()
     return trimmed.length > 0 ? trimmed.slice(0, 200) : null

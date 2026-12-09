@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { prisma } from '@/lib/db/prisma'
+import { getAdminPathCached } from '@/lib/config/site'
+import { inboxBase, threadHrefFor } from './notify'
 import {
   claimDueDeliveries,
   enqueueDeliveries,
@@ -218,6 +220,7 @@ export async function queueMessageWebhooks(messageId: string): Promise<number> {
     const hooks = await webhooksForInbox(inboxId, 'message.received')
     if (hooks.length === 0) return 0
 
+    const adminPath = await getAdminPathCached()
     return await enqueueDeliveries(hooks.map((hook) => ({
       webhookId: hook.id,
       event: 'message.received' as WebhookEvent,
@@ -225,7 +228,7 @@ export async function queueMessageWebhooks(messageId: string): Promise<number> {
       threadId: row.thread_id as string,
       payload: hook.payloadStyle === 'literal'
         ? { style: 'literal' as const }
-        : { style: 'event' as const, body: buildMessagePayload(row, hook) },
+        : { style: 'event' as const, body: buildMessagePayload(row, hook, adminPath) },
     })))
   } catch (error) {
     console.error('[unified-inbox] could not queue webhooks for a message', error)
@@ -233,9 +236,28 @@ export async function queueMessageWebhooks(messageId: string): Promise<number> {
   }
 }
 
+/** Where a conversation opens in the admin, as a full address for somebody
+ *  outside the site: the same link the browser nudges use, behind the site's own
+ *  address. Null when the site's address is not known. */
+export function conversationUrl(
+  site: string,
+  adminPath: string | null,
+  threadId: string,
+  inboxId: string | null,
+): string | null {
+  if (!site) return null
+  return `${site.replace(/\/$/, '')}${threadHrefFor(inboxBase(adminPath), threadId, inboxId)}`
+}
+
 /** The envelope of one message, as an arrival. Shared with the note events,
  *  which carry the same envelope and say who it was from and for on top. */
-export function buildMessagePayload(row: Record<string, unknown>, hook: Webhook): MessageReceivedPayload {
+export function buildMessagePayload(
+  row: Record<string, unknown>,
+  hook: Webhook,
+  /** The admin path the site is set to, so the link opens the real screen - a
+   *  site that has moved its admin area is not at /cactus-admin. */
+  adminPath: string | null = null,
+): MessageReceivedPayload {
   const threadId = row.thread_id as string
   const site = process.env.SITE_URL ?? ''
 
@@ -251,7 +273,7 @@ export function buildMessagePayload(row: Record<string, unknown>, hook: Webhook)
     conversation: {
       id: threadId,
       subject: (row.thread_subject as string | null) ?? null,
-      url: site ? `${site.replace(/\/$/, '')}/cactus-admin/inbox?thread=${threadId}` : null,
+      url: conversationUrl(site, adminPath, threadId, (row.inbox_id as string | null) ?? null),
     },
     message: {
       id: row.message_id as string,

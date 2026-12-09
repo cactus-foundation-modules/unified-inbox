@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db/prisma'
 import type { SessionUser } from '@/lib/auth/session'
 import { canOpenThread, visibleInboxIds } from '@/modules/unified-inbox/lib/access'
@@ -46,7 +47,7 @@ type Row = {
   message_count: number
   last_message_at: Date | null
   last_direction: string | null
-  inbox_name: string | null
+  absorbed_inbox_ids: string[] | null
 }
 
 export const MEMBER_THREADS_LIMIT = 50
@@ -57,9 +58,13 @@ export async function listMemberThreads(user: SessionUser, email: string): Promi
 
   const rows = await prisma.$queryRaw<Row[]>`
     SELECT t."id", t."inbox_id", t."provider_module", t."subject", t."preview", t."status", t."unread",
-           t."message_count", t."last_message_at", t."last_direction", ib."name" AS inbox_name
+           t."message_count", t."last_message_at", t."last_direction",
+           -- Every other address a merge has given it, as the lists read them.
+           COALESCE(
+             ARRAY(SELECT ti."inbox_id" FROM "uin_thread_inboxes" ti WHERE ti."thread_id" = t."id"),
+             ARRAY[]::text[]
+           ) AS absorbed_inbox_ids
     FROM "uin_threads" t
-    LEFT JOIN "uin_inboxes" ib ON ib."id" = t."inbox_id"
     WHERE t."channel" = 'email'
       AND t."merged_into_id" IS NULL
       AND (
@@ -73,19 +78,45 @@ export async function listMemberThreads(user: SessionUser, email: string): Promi
     LIMIT ${MEMBER_THREADS_LIMIT + 1}
   `
 
-  const inboxIds = [...new Set(rows.map((r) => r.inbox_id).filter((id): id is string => !!id))]
+  // A merged conversation belongs to every address it was merged across, and
+  // anybody who can read ANY of them can read the whole of it (lib/access.ts) -
+  // so the guest list is asked about all of them, not just the first.
+  const homes = (row: Row): string[] => [row.inbox_id, ...(row.absorbed_inbox_ids ?? [])]
+    .filter((id): id is string => !!id)
+  const inboxIds = [...new Set(rows.flatMap(homes))]
   const readable = new Set(inboxIds.length > 0 ? await visibleInboxIds(user, inboxIds) : [])
+
+  // The address each row is shown under: the one it is filed in when this
+  // reader may see it, otherwise another it belongs to that they can. Never one
+  // they cannot - naming it would be telling them it exists.
+  const shownUnder = (row: Row): string | null => homes(row).find((id) => readable.has(id)) ?? null
 
   const allowed: Row[] = []
   for (const row of rows) {
-    if (row.inbox_id && readable.has(row.inbox_id)) { allowed.push(row); continue }
-    if (await canOpenThread(user, { id: row.id, inboxId: row.inbox_id, providerModule: row.provider_module })) allowed.push(row)
+    if (shownUnder(row)) { allowed.push(row); continue }
+    if (await canOpenThread(user, {
+      id: row.id,
+      inboxId: row.inbox_id,
+      providerModule: row.provider_module,
+      absorbedInboxIds: row.absorbed_inbox_ids ?? [],
+    })) allowed.push(row)
+  }
+
+  // Names for the addresses chosen, one lookup for the lot - the address a row
+  // is filed in and, for a merged one, an address it was merged into alike.
+  const wanted = [...new Set(allowed.map(shownUnder).filter((id): id is string => !!id))]
+  const names = new Map<string, string>()
+  if (wanted.length > 0) {
+    const found = await prisma.$queryRaw<{ id: string; name: string }[]>`
+      SELECT "id", "name" FROM "uin_inboxes" WHERE "id" IN (${Prisma.join(wanted)})
+    `
+    for (const inbox of found) names.set(inbox.id, inbox.name)
   }
 
   return {
     threads: allowed.slice(0, MEMBER_THREADS_LIMIT).map((r) => ({
       id: r.id,
-      inboxId: r.inbox_id,
+      inboxId: shownUnder(r),
       subject: r.subject,
       preview: r.preview,
       status: r.status,
@@ -93,7 +124,7 @@ export async function listMemberThreads(user: SessionUser, email: string): Promi
       messageCount: r.message_count,
       lastMessageAt: r.last_message_at,
       lastDirection: r.last_direction === 'in' || r.last_direction === 'out' ? r.last_direction : null,
-      inboxName: r.inbox_name,
+      inboxName: shownUnder(r) ? names.get(shownUnder(r) as string) ?? null : null,
     })),
     more: rows.length > MEMBER_THREADS_LIMIT,
   }

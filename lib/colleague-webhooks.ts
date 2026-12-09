@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db/prisma'
+import { getAdminPathCached } from '@/lib/config/site'
 import { buildMessagePayload, readMessageRow } from './webhooks'
 import { enqueueDeliveries, liveWebhooksForEvents } from './webhooks-db'
 import type { ScopedWebhook } from './webhooks-db'
@@ -279,6 +280,7 @@ async function enqueuePlan(
   const by = how.byUserId ? person(how.byUserId) : { name: null, email: null }
   const messageId = row.message_id as string
   const threadId = row.thread_id as string
+  const adminPath = await getAdminPathCached()
 
   return enqueueDeliveries(plan.map(({ scoped, event, userIds }) => {
     const hook = scoped.hook
@@ -287,7 +289,7 @@ async function enqueuePlan(
     const envelope = { webhookId: hook.id, event, messageId, threadId }
     if (hook.payloadStyle === 'literal') return { ...envelope, payload: { style: 'literal' as const } }
 
-    const base = buildMessagePayload(row, hook)
+    const base = buildMessagePayload(row, hook, adminPath)
     const body: ColleaguePayload = {
       ...base,
       event,

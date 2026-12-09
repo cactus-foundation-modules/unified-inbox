@@ -5,7 +5,7 @@ import type { DraftForComposer } from '@/modules/unified-inbox/lib/drafts'
 import type { ProductChoice } from '@/modules/unified-inbox/lib/products/types'
 import type { ReplyStyle } from '@/modules/unified-inbox/lib/channel-reply'
 import { channelLabel, formatFull, formatStamp, formatWhen, inboxHref, splitQuotedText } from '@/modules/unified-inbox/lib/list'
-import { draftHref } from '@/modules/unified-inbox/lib/drafts'
+import { draftHref, draftToLine } from '@/modules/unified-inbox/lib/drafts'
 import {
   attributionLine, forwardHeaderRows, forwardSubject as forwardSubjectOf, replySubject as replySubjectOf,
 } from '@/modules/unified-inbox/lib/compose'
@@ -254,6 +254,8 @@ export type OtherDraftView = {
   authorName: string
   mode: string
   to: string[]
+  /** Who a reply with nobody typed in will reach, when it is known. */
+  answersTo: string | null
   body: string
   attachmentCount: number
   updatedAt: string
@@ -778,7 +780,7 @@ export function ThreadPane({
             </summary>
             <div className="uin-others-draft-body">
               <p className="uin-others-draft-to">
-                To {other.to.length > 0 ? other.to.join(', ') : 'nobody yet'}
+                {draftToLine(other)}
                 {other.attachmentCount > 0 && ` - ${other.attachmentCount === 1 ? 'one file' : `${other.attachmentCount} files`} attached`}
               </p>
               {other.body
@@ -845,8 +847,10 @@ export function ThreadPane({
   // Where to open the conversation, when it is not at the top. Not while the
   // writing box is opening: somebody who came back to a half-written or queued
   // reply came for the box, so the pane goes to the box instead (below) rather
-  // than leaving them at the top of a long thread to scroll for it.
-  const openOn = openAs ? null : scrollToMessageId
+  // than leaving them at the top of a long thread to scroll for it. Nor while a
+  // colleague's draft is being focused: that has its own target further down,
+  // and a pane only has one place it can be scrolled to.
+  const openOn = openAs || focusDraft ? null : scrollToMessageId
 
   return (
     // Keyed on the conversation, so opening the next one starts shut again
