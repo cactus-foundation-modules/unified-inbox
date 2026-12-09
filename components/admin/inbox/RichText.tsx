@@ -9,7 +9,13 @@ import {
   anchorAtCaret, linkifyEditable, openableHref, type LinkifyMode,
 } from '@/modules/unified-inbox/lib/richtext-links'
 import { isSingleAddress } from '@/modules/unified-inbox/lib/products/address'
-import { LinkIcon, ListIcon, NumberedListIcon, PaletteIcon } from './icons'
+import {
+  PICTURE_DEFAULT_WIDTH, PICTURE_MAX_BYTES, PICTURE_TYPES, clampPictureWidth, isPictureType,
+  pictureHtml, preparePicture, settlePictures,
+} from '@/modules/unified-inbox/lib/richtext-pictures'
+import { MAX_SERVER_UPLOAD_BYTES, describeBytes } from '@/modules/unified-inbox/lib/uploads'
+import { LinkIcon, ListIcon, NumberedListIcon, PaletteIcon, PictureIcon } from './icons'
+import { PictureControls, usePicturePick } from './RichTextPictures'
 import { useBlockSeams } from './useBlockSeams'
 
 // The writing box, with enough formatting to write an email in and no more.
@@ -52,6 +58,14 @@ import { useBlockSeams } from './useBlockSeams'
 //   from arbitrary places, and pasting a web page into a reply brings its
 //   layout, its fonts and its tracking pixels with it. The words are what
 //   somebody meant to paste.
+//
+//   ...unless what is on the clipboard is a PHOTO and nothing else - a
+//   screenshot, a picture copied out of another program. That goes up to the
+//   site's storage and in where the caret is, the same as one chosen with the
+//   picture button. Photos are the one thing past the original six buttons,
+//   and they earned it: "here is what it looks like" is half of what gets
+//   written to a customer. See lib/richtext-pictures.ts for how one is built
+//   so that it survives the inboxes it lands in.
 
 /** What a colour swatch actually writes into the message.
  *
@@ -119,8 +133,27 @@ type RichTextValue = {
   pasteAddress?: (url: string) => Promise<string | null>
   /** Who answers a control inside a block - see Props. */
   blockAction?: (action: BlockAction) => void
+  /** Put photos in where the caret was. Absent where photos are not offered -
+   *  a note, or a channel that takes words. */
+  addPictures?: (files: File[]) => void
+  /** What the box has to say about photos going in: how far along, or what
+   *  went wrong. */
+  pictureNote: PictureNote | null
+  clearPictureNote: () => void
   placeholder: string
   label: string
+}
+
+/** A line under the box about photos on their way in. */
+type PictureNote = { tone: 'busy' | 'problem'; text: string }
+
+/** The words a picture is described with to somebody who cannot see it, made
+ *  out of its filename. A pasted screenshot is called "image.png" by every
+ *  browser there is, which describes nothing, so that one is just a photo. */
+function altFor(filename: string): string {
+  const stem = filename.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!stem || /^(image|img|photo|picture|screenshot)\s*\d*$/i.test(stem)) return 'Photo'
+  return stem.slice(0, 120)
 }
 
 /** What something outside the provider can ask the box to do. Handed out
@@ -155,6 +188,12 @@ type Props = {
    *  words, which is what every other paste gets. The box has no idea what a
    *  product is; whatever drew it does. */
   onPasteAddress?: (url: string) => Promise<string | null>
+  /** Puts one photo in storage and says where it lives: the address the
+   *  picture in the message will point at. Throws with a sentence somebody can
+   *  act on when it cannot. Absent where photos are not offered - a note, which
+   *  goes nowhere, and a channel that only carries words - which takes the
+   *  button off the strip and leaves a pasted photo as nothing at all. */
+  onUploadPicture?: (file: File) => Promise<string>
   /** A control inside a block was pressed - one wearing BLOCK_ACT_CLASS, with
    *  its `data-act` as the action. The box has no idea what it means, so it
    *  hands over the block and the control; whoever answers may rewrite the
@@ -179,7 +218,8 @@ export type BlockAction = {
 /** Holds the writing box and the commands that act on it. Draw a RichTextBox
  *  inside it for the words, and a RichTextTools wherever the buttons belong. */
 export function RichText({
-  id, value, onChange, placeholder, label, handleRef, onPasteAddress, onBlockAction, children,
+  id, value, onChange, placeholder, label, handleRef, onPasteAddress, onBlockAction, onUploadPicture,
+  children,
 }: Props) {
   const box = useRef<HTMLDivElement | null>(null)
   /** Where the caret was when the link box was opened. */
@@ -289,6 +329,62 @@ export function RichText({
     if (el) linkifyEditable(el, mode)
   }, [])
 
+  const [pictureNote, setPictureNote] = useState<PictureNote | null>(null)
+  const clearPictureNote = useCallback(() => setPictureNote(null), [])
+
+  /**
+   * Photos, up to storage one at a time and into the writing as each arrives.
+   *
+   * Where they land is the caret as it was when they were asked for - the
+   * caller remembers it first - and each one moves that point on past itself,
+   * so three pasted at once read top to bottom in the order they were chosen.
+   * One at a time rather than all at once so they cannot arrive out of order.
+   *
+   * Nothing is checked that the uploads route will not check again: the type
+   * and size are asked here so the sentence is immediate, not because the
+   * browser's word is taken for either.
+   */
+  const addPictures = useCallback((files: File[]) => {
+    if (!onUploadPicture) return
+    const pictures = files.filter((file) => isPictureType(file.type))
+    const problems: string[] = []
+    if (pictures.length < files.length) {
+      problems.push('Only photos go in the writing - PNG, JPEG, GIF or WebP. Use the paperclip for anything else.')
+    }
+    void (async () => {
+      for (const [index, file] of pictures.entries()) {
+        if (file.size > PICTURE_MAX_BYTES) {
+          problems.push(
+            `"${file.name}" is ${describeBytes(file.size)}. Photos in the writing can be up to ${describeBytes(PICTURE_MAX_BYTES)} - attach it with the paperclip instead.`,
+          )
+          continue
+        }
+        setPictureNote({
+          tone: 'busy',
+          text: pictures.length > 1 ? `Putting photo ${index + 1} of ${pictures.length} in...` : 'Putting the photo in...',
+        })
+        const ready = await preparePicture(file, MAX_SERVER_UPLOAD_BYTES)
+        if ('problem' in ready) {
+          problems.push(ready.problem === 'too-big'
+            ? `"${file.name}" is too big to go in the writing even shrunk down. Attach it with the paperclip instead.`
+            : `"${file.name}" could not be read as a picture, so it has not gone in.`)
+          continue
+        }
+        try {
+          const url = await onUploadPicture(ready.file)
+          insertHtml(pictureHtml({
+            url,
+            alt: altFor(file.name),
+            width: clampPictureWidth(PICTURE_DEFAULT_WIDTH, ready.width),
+          }))
+        } catch (err) {
+          problems.push(err instanceof Error && err.message ? err.message : `"${file.name}" could not be put in. Try again in a moment.`)
+        }
+      }
+      setPictureNote(problems.length > 0 ? { tone: 'problem', text: problems.join(' ') } : null)
+    })()
+  }, [insertHtml, onUploadPicture])
+
   // Handed out while the box is on the screen and taken back when it goes, so
   // nothing can write into a box that has been unmounted.
   useEffect(() => {
@@ -313,6 +409,9 @@ export function RichText({
     // emitted, for the same reason as the line breaks below: nobody wrote it,
     // and the send path links the saved copy on its way out regardless.
     linkifyEditable(el, 'all')
+    // A reopened draft's photos lost their "one object" marking on the way
+    // into the database - see settlePictures. Not emitted, like the rest.
+    settlePictures(el)
     // A draft written elsewhere - or migrated, with its products run onto the
     // end - arrives with its blocks shoulder to shoulder. Nothing is emitted
     // for this: the line breaks are somewhere to put a caret, not something
@@ -323,11 +422,13 @@ export function RichText({
   const api = useMemo<RichTextValue>(
     () => ({
       id, attach, emit, exec, rememberSelection, restoreSelection, insertHtml, linkify,
-      pasteAddress: onPasteAddress, blockAction: onBlockAction, placeholder, label,
+      pasteAddress: onPasteAddress, blockAction: onBlockAction,
+      addPictures: onUploadPicture ? addPictures : undefined, pictureNote, clearPictureNote,
+      placeholder, label,
     }),
     [
-      attach, emit, exec, id, insertHtml, label, linkify, onBlockAction, onPasteAddress, placeholder,
-      rememberSelection, restoreSelection,
+      addPictures, attach, clearPictureNote, emit, exec, id, insertHtml, label, linkify, onBlockAction,
+      onPasteAddress, onUploadPicture, pictureNote, placeholder, rememberSelection, restoreSelection,
     ],
   )
 
@@ -344,7 +445,7 @@ const BUBBLE_ROOM = 280
 export function RichTextBox() {
   const {
     id, attach, emit, exec, rememberSelection, restoreSelection, insertHtml, linkify, pasteAddress,
-    blockAction, placeholder, label,
+    blockAction, addPictures, pictureNote, clearPictureNote, placeholder, label,
   } = useRichText()
   /** The link the caret is in, when it is in one, and where to draw the
    *  bubble for it. A link in an editable box cannot be followed by pressing
@@ -364,6 +465,8 @@ export function RichTextBox() {
     setBoxEl(el)
   }, [attach])
   const seam = useBlockSeams(boxEl, emit)
+  /** The photo somebody has pressed, with its handles and its strip of sizes. */
+  const pick = usePicturePick(boxEl, emit)
   const notice = useCallback((el: HTMLElement) => {
     const anchor = anchorAtCaret(el)
     const href = openableHref(anchor?.getAttribute('href') ?? null)
@@ -402,6 +505,9 @@ export function RichTextBox() {
       return
     }
     notice(event.currentTarget)
+    // A press on a photo picks it: its sizes, its alignment and its corner
+    // handle come up round it. A press anywhere else puts them away.
+    if (pick.onBoxClick(target)) return
     const act = target?.closest?.(`.${BLOCK_ACT_CLASS}`)
     const actBlock = act?.closest(`.${BLOCK_CLASS}`)
     if (act instanceof HTMLElement && actBlock instanceof HTMLElement && blockAction) {
@@ -417,7 +523,7 @@ export function RichTextBox() {
     // need a line between them as much as they ever did.
     openUpAround(event.currentTarget)
     emit()
-  }, [blockAction, emit, notice])
+  }, [blockAction, emit, notice, pick])
 
   /** An address is finished when something goes in behind it that cannot be
    *  part of it - a space, a new line - and that is the moment it is linked. */
@@ -434,11 +540,13 @@ export function RichTextBox() {
   /** The two shortcuts fingers already know. Everything else is a button: a
    *  keystroke nobody was told about is not a feature. */
   const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    // A picked photo answers Backspace, Delete and Escape itself.
+    if (pick.onKeyDown(event)) return
     if (!(event.metaKey || event.ctrlKey)) return
     const key = event.key.toLowerCase()
     if (key === 'b') { event.preventDefault(); exec('bold') }
     if (key === 'i') { event.preventDefault(); exec('italic') }
-  }, [exec])
+  }, [exec, pick])
 
   return (
     <div className="uin-richtext">
@@ -461,7 +569,7 @@ export function RichTextBox() {
         // somebody pasted or typed at the very end and never put a space after.
         // Linked BEFORE the caret is remembered, so the remembered caret points
         // into the new markup rather than at words that have just been replaced.
-        onBlur={() => { linkify('all'); rememberSelection(); emit(); setHere(null) }}
+        onBlur={() => { linkify('all'); rememberSelection(); emit(); setHere(null); pick.clear() }}
         onKeyDown={onKeyDown}
         onKeyUp={(event) => {
           if (event.key === 'Escape') setHere(null)
@@ -477,6 +585,18 @@ export function RichTextBox() {
         onPaste={(event) => {
           event.preventDefault()
           const text = event.clipboardData.getData('text/plain')
+          // A photo and no words: a screenshot, or a picture copied out of a
+          // web page or another program. Words win when there are both - a
+          // paragraph copied out of Word carries a picture OF the paragraph
+          // alongside it, and nobody pasting a paragraph wants a photograph of
+          // one.
+          const photos = Array.from(event.clipboardData.files)
+          if (photos.length > 0 && !text.trim()) {
+            if (!addPictures) return
+            rememberSelection()
+            addPictures(photos)
+            return
+          }
           if (!text) return
           // One address on its own may be the page of something the site
           // sells, in which case it goes in as the same block the catalogue
@@ -511,6 +631,18 @@ export function RichTextBox() {
           <span className="uin-rt-seam-tip">
             {seam.touch ? 'Tap again to add new line' : 'Click to add new line'}
           </span>
+        </div>
+      )}
+      <PictureControls pick={pick} />
+      {pictureNote && (
+        <div
+          className={`uin-rt-picnote${pictureNote.tone === 'problem' ? ' is-problem' : ''}`}
+          role={pictureNote.tone === 'problem' ? 'alert' : 'status'}
+        >
+          <span>{pictureNote.text}</span>
+          {pictureNote.tone === 'problem' && (
+            <button type="button" className="uin-chip" onClick={clearPictureNote}>Fine</button>
+          )}
         </div>
       )}
       {here && (
@@ -561,7 +693,8 @@ type ToolsProps = {
 }
 
 export function RichTextTools({ styles }: ToolsProps = {}) {
-  const { id, exec, rememberSelection, restoreSelection } = useRichText()
+  const { id, exec, rememberSelection, restoreSelection, addPictures } = useRichText()
+  const pictureInput = useRef<HTMLInputElement | null>(null)
   /** The whole strip, or the handful a channel asked for. Computed rather than
    *  branched at every button so the two paths cannot drift apart. */
   const offers = (name: TextStyleName) => !styles || styles.includes(name)
@@ -690,6 +823,37 @@ export function RichTextTools({ styles }: ToolsProps = {}) {
         >
           {LinkIcon}
         </button>
+        {addPictures && (
+          <>
+            <button
+              type="button"
+              className="uin-icon-btn uin-rt-btn"
+              title="Put a photo in the message"
+              aria-label="Put a photo in the message"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { rememberSelection(); pictureInput.current?.click() }}
+            >
+              {PictureIcon}
+            </button>
+            {/* The chooser itself, never seen: the button above is the way in.
+                Emptied after every pick so choosing the same photo twice in a
+                row is still a change the browser reports. */}
+            <input
+              ref={pictureInput}
+              type="file"
+              accept={PICTURE_TYPES.join(',')}
+              multiple
+              hidden
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? [])
+                e.target.value = ''
+                if (files.length > 0) addPictures(files)
+              }}
+            />
+          </>
+        )}
         <button
           type="button"
           className="uin-icon-btn uin-rt-btn"

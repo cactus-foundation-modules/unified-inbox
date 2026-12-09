@@ -11,6 +11,7 @@ import {
   inboxIsSomebodysOwn,
   insertOutboundAttachment,
   insertOutboundMessage,
+  keepUploadsInBody,
   listInboxes,
   newestMessageOnThread,
   recordAppendOutcome,
@@ -50,6 +51,7 @@ import type { ProductRef } from './products/types'
 import { getSiteTimezone } from '@/lib/config/timezone.server'
 import { normaliseSubject, buildSnippet, cleanMessageId } from './threading'
 import { htmlToText } from './html'
+import { pictureSources } from './richtext-pictures'
 import { buildRawMessage } from './mime'
 import { linkRelatedRecords } from './adapters'
 import { appendToSent } from './append'
@@ -371,6 +373,13 @@ export async function sendMessage(request: SendRequest): Promise<SendResult> {
     // first one owns this message; do not send a second copy of it (E14).
     return { ok: true, messageId: row.id, threadId: row.threadId, alreadySent: true }
   }
+
+  // Photos in the writing are pointed at, not attached, so nothing below files
+  // them - and without this the housekeeping sweep would take them out of
+  // storage a week from now, from under an email sitting in a customer's inbox.
+  // Before the send rather than after it: a message that fails is retried from
+  // this same row, pointing at the same photos.
+  await keepUploadsInBody(pictureSources(body.html))
 
   for (const file of files.items) {
     const attachmentId = await insertOutboundAttachment({

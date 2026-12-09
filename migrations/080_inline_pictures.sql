@@ -1,0 +1,18 @@
+-- Unified Inbox - Migration 080: photos in the writing of a sent email.
+--
+-- A photo put into the writing goes up to storage the same way a dropped
+-- attachment does, and gets the same uin_outbound_uploads row. The difference
+-- is what keeps it afterwards. An attachment is kept by the uin_attachments row
+-- the send path writes against its key; a photo in the writing has no such row
+-- - it is not an attachment, and the conversation would list it as one if it
+-- had - so without this the nightly sweep would delete it a week after it was
+-- sent, and every customer who opened the email after that would see a hole.
+--
+-- in_body_at is stamped on the upload when a message carrying it in its
+-- writing goes out, and the sweep leaves anything stamped alone for good: the
+-- email is in somebody's inbox and is still pointing at it. NULL for every
+-- existing row, which is right - nothing sent before today had a photo in it.
+--
+-- A NEW numbered file, idempotent, no dollar-quoted blocks, and a timestamp,
+-- which the core backup serialiser already covers.
+ALTER TABLE "uin_outbound_uploads" ADD COLUMN IF NOT EXISTS "in_body_at" TIMESTAMP(3);

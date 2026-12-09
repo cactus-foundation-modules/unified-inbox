@@ -17,7 +17,7 @@ import { AttachmentChips, AttachmentPicker, plainReason, type Attachment } from 
 import { ProductPicker, productForAddress, productKey } from './ProductPicker'
 import { useDeliveryPicker } from './DeliveryPicker'
 import { AttachmentDropNotice, AttachmentDropOverlay } from './AttachmentDropChrome'
-import { useAttachmentDrop } from './useAttachmentDrop'
+import { uploadPictureFile, useAttachmentDrop } from './useAttachmentDrop'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Dropdown } from './Dropdown'
 import { PendingSend } from './PendingSend'
@@ -1122,6 +1122,9 @@ export function Composer({
       handleRef={editor}
       onPasteAddress={canAddProducts && !noting ? pasteProduct : undefined}
       onBlockAction={canAddProducts && !noting ? deliveryPicker.onBlockAction : undefined}
+      // Photos in the writing go only where the writing arrives as an email:
+      // a note goes nowhere, and a channel that carries words would drop them.
+      onUploadPicture={!noting && style.richText ? uploadPictureFile : undefined}
       value={text}
       onChange={(html) => {
         setText(html)

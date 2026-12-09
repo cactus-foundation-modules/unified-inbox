@@ -111,9 +111,9 @@ describe.runIf(shouldRun)('files dropped onto a message, against a real database
   }
 
   beforeAll(async () => {
-    if (!process.env.OVH_SERVER || !process.env.OVH_USER || !process.env.OVH_PASSWORD) {
+    if (!process.env.OVH_SERVER || !process.env.OVH_USER || (!process.env.OVH_PASSWORD && !process.env.OVH_SSH_KEY)) {
       throw new Error(
-        'OVH_SERVER, OVH_USER and OVH_PASSWORD are needed for this suite. Export them from the Deskwell workspace .env - a skip here is a fail.',
+        'OVH_SERVER, OVH_USER and OVH_SSH_KEY (or OVH_PASSWORD) are needed for this suite. Export the database server details - a skip here is a fail.',
       )
     }
     vps = vpsConfigFromEnv()
@@ -265,6 +265,45 @@ describe.runIf(shouldRun)('files dropped onto a message, against a real database
       mediaUrl: `https://media.example.com/${key}`,
     })
     expect((await lib.abandonedOutboundUploads(CUTOFF, 50)).map((r) => r.mediaKey)).not.toContain(key)
+  })
+
+  it('keeps an old photo that went out in the writing of a message (migration 080)', async () => {
+    const key = 'media/unified-inbox/outbound/eee-photo-sent.jpg'
+    await drop(key)
+    // Stamped by its address, exactly as the writing box put it in the picture;
+    // a product photo in the same message matches no row and changes nothing.
+    expect(await lib.keepUploadsInBody([
+      `https://media.example.com/${key}`,
+      'https://media.example.com/media/products/chair.jpg',
+    ])).toBe(1)
+    // A second send of the same photo does not move the date it first went.
+    expect(await lib.keepUploadsInBody([`https://media.example.com/${key}`])).toBe(0)
+    expect((await lib.abandonedOutboundUploads(CUTOFF, 50)).map((r) => r.mediaKey)).not.toContain(key)
+  })
+
+  it('keeps an old photo that a draft holds in its writing', async () => {
+    const key = 'media/unified-inbox/outbound/fff-photo-on-a-draft.jpg'
+    await drop(key)
+    await lib.saveDraft({
+      id: null,
+      authorUserId: emma,
+      inboxId,
+      threadId: null,
+      mode: 'new',
+      to: ['customer@example.com'],
+      cc: [],
+      subject: 'The chair',
+      bodyFormat: 'html',
+      body: `<div>Here it is</div><div class="uin-pic" style="text-align:left;margin:8px 0"><img src="https://media.example.com/${key}" alt="Chair" width="320"></div>`,
+      attachments: [],
+    })
+    expect((await lib.abandonedOutboundUploads(CUTOFF, 50)).map((r) => r.mediaKey)).not.toContain(key)
+  })
+
+  it('still gives up on an old photo that never went anywhere', async () => {
+    const key = 'media/unified-inbox/outbound/ggg-photo-forgotten.jpg'
+    await drop(key)
+    expect((await lib.abandonedOutboundUploads(CUTOFF, 50)).map((r) => r.mediaKey)).toContain(key)
   })
 
   it('lets go when the person does', async () => {

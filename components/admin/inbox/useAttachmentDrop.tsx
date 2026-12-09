@@ -96,6 +96,22 @@ async function responseReason(response: Response, fallback: string): Promise<str
   return typeof data?.error === 'string' && data.error ? data.error : fallback
 }
 
+/**
+ * One photo for the writing itself, up to storage the same way a dropped file
+ * goes, and the address it can now be seen at. The writing box shrinks a photo
+ * under the site's own upload ceiling before it gets here, so it always takes
+ * the ordinary route - never the large-file one, which stores a file under a
+ * name no inbox will draw as a picture.
+ *
+ * Kept from the housekeeping sweep the same way an attachment is: by a draft
+ * that holds it, or by the message it went out in (see the sweep's query).
+ */
+export async function uploadPictureFile(file: File): Promise<string> {
+  const [stored] = await uploadAttachmentFile(file, new AbortController().signal)
+  if (!stored?.url) throw new Error(`"${file.name}" could not be put in. Try again in a moment.`)
+  return stored.url
+}
+
 export async function uploadAttachmentFile(file: File, signal: AbortSignal): Promise<Attachment[]> {
   // The ordinary request remains the cheapest path while the file fits. Above
   // it, send only JSON through the site and put the bytes straight in storage.

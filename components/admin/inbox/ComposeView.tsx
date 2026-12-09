@@ -22,7 +22,7 @@ import { AttachmentChips, AttachmentPicker, plainReason, type Attachment } from 
 import { ProductPicker, productForAddress, productKey } from './ProductPicker'
 import { useDeliveryPicker } from './DeliveryPicker'
 import { AttachmentDropNotice, AttachmentDropOverlay } from './AttachmentDropChrome'
-import { useAttachmentDrop } from './useAttachmentDrop'
+import { uploadPictureFile, useAttachmentDrop } from './useAttachmentDrop'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Dropdown } from './Dropdown'
 import { PendingSend } from './PendingSend'
@@ -646,6 +646,7 @@ export function ComposeView({
             handleRef={editor}
             onPasteAddress={canAddProducts ? pasteProduct : undefined}
             onBlockAction={canAddProducts ? deliveryPicker.onBlockAction : undefined}
+            onUploadPicture={uploadPictureFile}
             value={text}
             onChange={(html) => {
               setText(html)

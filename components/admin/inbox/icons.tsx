@@ -105,7 +105,14 @@ export const CollapseIcon = <svg {...ICON}><path d="M19 10h-5V5" /><path d="m14 
 export const LinkIcon = <svg {...ICON}><path d="M10.5 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1.5 1.5" /><path d="M13.5 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1.5-1.5" /></svg>
 export const ListIcon = <svg {...ICON}><path d="M9 6.5h11" /><path d="M9 12h11" /><path d="M9 17.5h11" /><circle cx="4.75" cy="6.5" r="1.1" fill="currentColor" stroke="none" /><circle cx="4.75" cy="12" r="1.1" fill="currentColor" stroke="none" /><circle cx="4.75" cy="17.5" r="1.1" fill="currentColor" stroke="none" /></svg>
 export const NumberedListIcon = <svg {...ICON}><path d="M9.5 6.5h10.5" /><path d="M9.5 12h10.5" /><path d="M9.5 17.5h10.5" /><path d="M3.6 4.6h1.1v3.6" /><path d="M3.4 10.6a1.1 1.1 0 0 1 1.9.8c0 .8-1.9 1.6-1.9 2.4h2.1" /><path d="M3.5 16.1h1.9l-1.1 1.4a1.1 1.1 0 1 1-.8 1.9" /></svg>
-export const PaletteIcon = <svg {...ICON}><path d="M12 4a8 8 0 1 0 0 16 2 2 0 0 0 1.6-3.2 2 2 0 0 1 1.6-3.2H18a3 3 0 0 0 3-3A7.8 7.8 0 0 0 12 4" /><circle cx="8" cy="11" r="1" fill="currentColor" stroke="none" /><circle cx="11.5" cy="8" r="1" fill="currentColor" stroke="none" /><circle cx="15.5" cy="9.5" r="1" fill="currentColor" stroke="none" /></svg>
+// A framed landscape: a photo, for putting one in the writing itself.
+export const PictureIcon = <svg {...ICON}><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m4 17.5 5-5 4 4 2.5-2.5 5 4.5" /></svg>
+// Where a picture sits on its line: the picture's block, with the lines of the
+// page drawn round it on the side it is not.
+export const AlignLeftIcon = <svg {...ICON}><rect x="4" y="7" width="7" height="10" rx="1" /><path d="M14 8h6" /><path d="M14 12h6" /><path d="M14 16h6" /></svg>
+export const AlignCentreIcon = <svg {...ICON}><path d="M4 4.5h16" /><rect x="8" y="8" width="8" height="8" rx="1" /><path d="M4 19.5h16" /></svg>
+export const AlignRightIcon = <svg {...ICON}><rect x="13" y="7" width="7" height="10" rx="1" /><path d="M4 8h6" /><path d="M4 12h6" /><path d="M4 16h6" /></svg>
+export const PaletteIcon =<svg {...ICON}><path d="M12 4a8 8 0 1 0 0 16 2 2 0 0 0 1.6-3.2 2 2 0 0 1 1.6-3.2H18a3 3 0 0 0 3-3A7.8 7.8 0 0 0 12 4" /><circle cx="8" cy="11" r="1" fill="currentColor" stroke="none" /><circle cx="11.5" cy="8" r="1" fill="currentColor" stroke="none" /><circle cx="15.5" cy="9.5" r="1" fill="currentColor" stroke="none" /></svg>
 /** A nudge from the browser when post arrives, and the same bell with a line
  *  through it for the press that turns them off. A bell is what every program
  *  in the world draws for this, which makes it the one drawing nobody has to

@@ -1950,6 +1950,15 @@ export async function abandonedOutboundUploads(
              SELECT 1 FROM "uin_drafts" d
               WHERE d."attachments"::text LIKE '%' || u."media_key" || '%'
            )
+       -- A photo in the writing of a message that has gone (migration 080):
+       -- kept for good, because the email is still pointing at it.
+       AND u."in_body_at" IS NULL
+       -- A photo in the writing of a draft not yet sent. The draft holds the
+       -- picture's address, and the address carries the key, uuid and all.
+       AND NOT EXISTS (
+             SELECT 1 FROM "uin_drafts" d
+              WHERE strpos(d."body", u."media_key") > 0
+           )
      ORDER BY u."created_at" ASC
      LIMIT ${limit}
   `
@@ -1962,6 +1971,27 @@ export async function abandonedOutboundUploads(
     contentType: row.content_type === null ? null : String(row.content_type),
     sizeBytes: Number(row.size_bytes ?? 0),
   }))
+}
+
+/**
+ * The uploads these addresses point at, stamped as part of a sent message's
+ * writing so the sweep keeps them for good (migration 080).
+ *
+ * Matched on the stored address, which is exactly what the writing box put in
+ * the picture. Anything else in the list - a product photo, a picture somebody
+ * left in from a quoted message - matches no row and is ignored, which is right:
+ * those are not this module's to keep or to throw away. Only the first stamp
+ * counts, so the same photo sent twice keeps the date it first went.
+ */
+export async function keepUploadsInBody(urls: string[]): Promise<number> {
+  const unique = Array.from(new Set(urls.filter(Boolean)))
+  if (unique.length === 0) return 0
+  return prisma.$executeRaw`
+    UPDATE "uin_outbound_uploads"
+       SET "in_body_at" = CURRENT_TIMESTAMP
+     WHERE "media_url" = ANY(${unique}::text[])
+       AND "in_body_at" IS NULL
+  `
 }
 
 /** The rows, once their bytes have gone. Bytes first, rows second, exactly as

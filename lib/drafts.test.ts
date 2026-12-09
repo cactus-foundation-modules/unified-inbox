@@ -143,6 +143,15 @@ describe('htmlHasWriting', () => {
     expect(htmlHasWriting('<div>Yes</div>')).toBe(true)
     expect(htmlHasWriting('<ul><li>Chairs</li></ul>')).toBe(true)
   })
+
+  it('counts a photo with no words round it as something to send', () => {
+    expect(htmlHasWriting('<div class="uin-pic"><img src="https://media.example.com/a.jpg" alt="Photo"></div>')).toBe(true)
+  })
+
+  it('does not count an image that points nowhere', () => {
+    expect(htmlHasWriting('<img src="">')).toBe(false)
+    expect(htmlHasWriting('<img alt="x">')).toBe(false)
+  })
 })
 
 describe('draftHref', () => {

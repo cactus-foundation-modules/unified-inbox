@@ -17,6 +17,7 @@ const db = vi.hoisted(() => ({
   createOutboundThread: vi.fn(),
   insertOutboundMessage: vi.fn(),
   insertOutboundAttachment: vi.fn(async (): Promise<string> => 'att-1'),
+  keepUploadsInBody: vi.fn(async (): Promise<number> => 0),
   // Nothing was dropped onto the message unless a test says so: everything
   // attached came out of the media library, which is the case that must NOT be
   // copied into a Sent folder.
@@ -800,6 +801,23 @@ describe('sendMessage - attachments are never silently dropped (5.2)', () => {
     expect(db.insertOutboundAttachment).toHaveBeenCalledWith(
       expect.objectContaining({ filename: 'quote.pdf', mediaKey: 'media/quote.pdf', sizeBytes: 1024 }),
     )
+  })
+
+  it('keeps a photo in the writing out of the housekeeping sweep, and sends it as a picture not an attachment', async () => {
+    const url = 'https://media.example.com/media/unified-inbox/outbound/abc-chair.jpg'
+    const result = await sendMessage(
+      baseRequest({
+        bodyHtml: `<div>Here it is</div><div class="uin-pic uin-richtext-block" contenteditable="false" style="text-align:center;margin:8px 0"><img src="${url}" alt="Chair" width="320" style="width:320px;max-width:100%;height:auto;border:0;vertical-align:top"></div>`,
+      }),
+    )
+
+    expect(result.ok).toBe(true)
+    expect(db.keepUploadsInBody).toHaveBeenCalledWith(expect.arrayContaining([url]))
+    const sent = transport.deliver.mock.calls[0]![0]
+    expect(sent.html).toContain(`src="${url}"`)
+    expect(sent.html).toContain('width="320"')
+    expect(sent.html).not.toContain('contenteditable')
+    expect(sent.attachments).toHaveLength(0)
   })
 
   it('carries the original attachments on a forward, and refuses if one cannot be fetched', async () => {

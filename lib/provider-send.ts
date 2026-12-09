@@ -2,6 +2,7 @@ import {
   getThreadDetail,
   insertOutboundAttachment,
   insertProviderMessage,
+  keepUploadsInBody,
   recordEvent,
   recordLink,
   recountProviderThread,
@@ -14,6 +15,7 @@ import { assembleBody, checkAttachmentBudget, type OutgoingAttachment } from './
 import { htmlHasWriting } from './drafts'
 import { gatherAttachments, type SendRequest } from './send'
 import { htmlToText } from './html'
+import { pictureSources } from './richtext-pictures'
 import { applyTextStyles } from './text-styles'
 import { resolveProducts } from './products'
 import { markdownLinksToHtml } from './markdown-links'
@@ -233,6 +235,10 @@ export async function sendProviderReply(input: {
     Buffer.byteLength(email?.html ?? '') + Buffer.byteLength(body),
   )
   if (!budget.ok) return { ok: false, reason: budget.reason }
+
+  // Photos in the writing of a reply that goes as an email are kept out of the
+  // housekeeping sweep, as they are on a message this module sends itself.
+  if (email) await keepUploadsInBody(pictureSources(email.html))
 
   try {
     await resolved.provider.send(thread.externalId, {

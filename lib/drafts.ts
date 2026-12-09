@@ -105,7 +105,11 @@ export function draftBodyText(draft: { body: string; bodyFormat?: DraftBodyForma
  *  thing to say to somebody who has, or the wrong thing to refuse to say to
  *  somebody who has not. */
 export function htmlHasWriting(html: string): boolean {
+  // A photo with no words round it is still a message: "here it is" can be the
+  // whole of one. Only a picture that points somewhere counts - a stray <img>
+  // with nothing in it is the same nothing as a stray line break.
   return draftBodyText({ body: html, bodyFormat: 'html' }).length > 0
+    || /<img\b[^>]*\ssrc\s*=\s*["']\s*[^"'\s]/i.test(html)
 }
 
 /** The two sentences a composer says when a box has simply been left empty.

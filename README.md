@@ -242,6 +242,12 @@ the same human collapse into one story.
   and half of them are rendered differently by every inbox they land in. Pasting
   brings the words and leaves the layout, the fonts and the tracking pixels
   behind.
+- **Photos in the writing.** The picture button on the strip, or a pasted
+  screenshot, puts a photo where the cursor is. Click it to pick Small, Medium,
+  Large or Wide, drag its corner to any size between, and set it left, middle
+  or right. Big phone photos are scaled down in the browser first. The photo is
+  hosted in the site's storage like a product photo, and kept for good once
+  the message has gone. Email only: not on notes, not on word-only channels.
 - **Send it later, and chase it up.** A message written at half past eleven at
   night can be set to go out at nine in the morning - off the alarm clock under
   the box, which offers the same times, in the same words, as the clock beside Done that

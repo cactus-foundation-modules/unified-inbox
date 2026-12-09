@@ -217,9 +217,9 @@ describe.runIf(shouldRun)('deleting and splitting one message, against a real da
   }
 
   beforeAll(async () => {
-    if (!process.env.OVH_SERVER || !process.env.OVH_USER || !process.env.OVH_PASSWORD) {
+    if (!process.env.OVH_SERVER || !process.env.OVH_USER || (!process.env.OVH_PASSWORD && !process.env.OVH_SSH_KEY)) {
       throw new Error(
-        'OVH_SERVER, OVH_USER and OVH_PASSWORD are needed for this suite. Export them from the Deskwell workspace .env - a skip here is a fail.',
+        'OVH_SERVER, OVH_USER and OVH_SSH_KEY (or OVH_PASSWORD) are needed for this suite. Export the database server details - a skip here is a fail.',
       )
     }
     vps = vpsConfigFromEnv()
