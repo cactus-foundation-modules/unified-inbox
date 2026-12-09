@@ -392,6 +392,10 @@ as it was.
 - **It never stops an email going.** If the check fails or takes more than about
   twenty-five seconds, the window says so in plain words and offers Send anyway
   or Back to editing. Nothing you wrote is changed unless you press Apply.
+  When the failure is the sort that clears up on its own (the AI busy or down,
+  too slow, the connection dropping), it has another go by itself while you
+  watch - up to eight tries over about a minute and a quarter - with Send anyway
+  there the whole time. If it still fails, it stops and offers Try again.
 
 ## Setting it up
 

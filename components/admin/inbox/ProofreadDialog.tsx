@@ -17,7 +17,17 @@ import type { ProofreadSuggestion, ProofreadWarning } from '@/modules/unified-in
 export type ProofreadPhase =
   | { name: 'checking' }
   | { name: 'found'; suggestions: ProofreadSuggestion[]; warnings: ProofreadWarning[] }
-  | { name: 'failed'; message: string }
+  | {
+      name: 'failed'
+      message: string
+      /** How many goes there have been, this one included. */
+      tries: number
+      /** Another go is booked and will start by itself. */
+      retrying: boolean
+      /** The automatic goes ran out on a failure that might still clear up, so
+       *  a "Try again" button is worth offering. */
+      canRetry: boolean
+    }
 
 type Props = {
   /** Null while there is nothing to show. */
@@ -30,6 +40,8 @@ type Props = {
   ticked: ReadonlySet<number>
   onToggle: (index: number) => void
   onBack: () => void
+  /** Start the check again by hand, once the automatic goes have run out. */
+  onRetry: () => void
   /** Go on without looking: from the first state, or the failed one. */
   onSkip: () => void
   /** Go on with the draft exactly as it is. */
@@ -41,7 +53,7 @@ type Props = {
 }
 
 export function ProofreadDialog({
-  phase, scheduling, ticked, onToggle, onBack, onSkip, onAsWritten, onApply, previewOf,
+  phase, scheduling, ticked, onToggle, onBack, onRetry, onSkip, onAsWritten, onApply, previewOf,
 }: Props) {
   const suggestions = phase?.name === 'found' ? phase.suggestions : null
   const preview = useMemo(() => {
@@ -80,16 +92,26 @@ export function ProofreadDialog({
     return (
       <ConfirmDialog
         open
-        title="The check did not work"
+        title={phase.retrying ? 'The check did not work, trying again' : 'The check did not work'}
         body={(
           <>
             <p>{phase.message}</p>
+            {phase.retrying && (
+              <p className="uin-proof-working" role="status">
+                <span className="uin-proof-spinner" aria-hidden="true" />
+                Having another go by itself{phase.tries > 1 ? ` (that was try ${phase.tries})` : ''}. No need to wait for it.
+              </p>
+            )}
+            {!phase.retrying && phase.tries > 1 && (
+              <p>It was tried {phase.tries} times and gave up.</p>
+            )}
             <p>Nothing has been sent, and nothing you wrote has been changed. You can {go} it as it is, or go back and read it over yourself.</p>
           </>
         )}
         confirmLabel={`${goCapital} anyway`}
         cancelLabel="Back to editing"
         initialFocus="[data-uin-cancel]"
+        other={phase.canRetry ? { label: 'Try again', onClick: onRetry } : undefined}
         onConfirm={onSkip}
         onCancel={onBack}
       />
