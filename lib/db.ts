@@ -4959,6 +4959,7 @@ function mapDraft(r: Record<string, unknown>): Draft {
     snoozeUntil: (r.snooze_until as Date | null) ?? null,
     heldByThreadId: (r.held_by_thread_id as string | null) ?? null,
     heldAt: (r.held_at as Date | null) ?? null,
+    answersSubject: (r.answers_subject as string | null | undefined) ?? null,
     createdAt: r.created_at as Date,
     updatedAt: r.updated_at as Date,
   }
@@ -4989,6 +4990,30 @@ function draftScope(userId: string, inboxIds: string[] | null = null): Prisma.Sq
   return Prisma.sql`(${author} AND d."inbox_id" = ANY(${inboxIds}::text[]))`
 }
 
+/** The subject of whatever a reply or forward answers, as an extra column on a
+ *  draft row. A reply is saved with no subject of its own - the email works one
+ *  out as it leaves (see prepareSend in lib/send.ts) - so without this every
+ *  queued reply read "(no subject)" in the Drafts and Scheduled lists while the
+ *  email that went out said "Re: Whatever it was about".
+ *
+ *  Mirrors the send: the message named, or the newest that is neither a note
+ *  nor a text, and the conversation's own subject only when that has none.
+ *  Matching the named id sorts it first; with none named every row compares
+ *  NULL and the newest wins, which is what the send does too. Null on a draft
+ *  answering nothing. */
+const DRAFT_ANSWERS_SUBJECT = Prisma.sql`(
+  SELECT COALESCE(
+    (SELECT m."subject" FROM "uin_messages" m
+      WHERE m."thread_id" = d."thread_id"
+        AND m."direction" <> 'note'
+        AND m."channel" <> 'sms'
+      ORDER BY (m."id" = d."in_reply_to_message_id") DESC NULLS LAST, m."sent_at" DESC
+      LIMIT 1),
+    t."subject")
+    FROM "uin_threads" t
+   WHERE t."id" = d."thread_id"
+) AS "answers_subject"`
+
 /** A message with a time on it that has not been and gone: waiting for its
  *  moment, or being posted this second. These are the Scheduled folder, and
  *  they are deliberately NOT in Drafts - a message somebody has already decided
@@ -5012,7 +5037,7 @@ export async function listDrafts(
   inboxIds: string[] | null = null,
 ): Promise<Draft[]> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.* FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
      WHERE ${draftScope(userId, inboxIds)} AND ${DRAFT_NOT_WAITING}
      ORDER BY d."updated_at" DESC
      LIMIT 200
@@ -5031,7 +5056,7 @@ export async function listScheduledDrafts(
   inboxIds: string[] | null = null,
 ): Promise<Draft[]> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.* FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
      WHERE ${draftScope(userId, inboxIds)} AND ${DRAFT_WAITING}
      ORDER BY d."send_at" ASC
      LIMIT 200
@@ -5378,7 +5403,7 @@ export async function countSentMessages(
  *  a draft id guessed in the address bar finds nothing rather than something. */
 export async function getDraft(id: string, userId: string): Promise<Draft | null> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.* FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
      WHERE d."id" = ${id} AND ${draftScope(userId)}
      LIMIT 1
   `
@@ -5407,7 +5432,7 @@ export async function getDraftInInbox(
   inboxId: string,
 ): Promise<Draft | null> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.* FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
      WHERE d."id" = ${id}
        AND d."author_user_id" = ${authorUserId}
        AND d."inbox_id" = ${inboxId}
@@ -5432,7 +5457,7 @@ export async function getDraftOfColleague(
 ): Promise<Draft | null> {
   if (readableInboxIds.length === 0) return null
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.* FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
      WHERE d."id" = ${id}
        AND d."author_user_id" = ${authorUserId}
        AND d."inbox_id" = ANY(${readableInboxIds}::text[])
@@ -5474,7 +5499,7 @@ export async function draftsOnThreadByOthers(
  *  other's. */
 export async function draftForThread(threadId: string, userId: string): Promise<Draft | null> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.* FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
      WHERE d."thread_id" = ${threadId} AND ${draftScope(userId)}
      ORDER BY d."updated_at" DESC
      LIMIT 1
@@ -5864,7 +5889,7 @@ export async function holdScheduledDrafts(input: {
  *  had one waiting. */
 export async function draftsHeldByThread(threadId: string, userId: string): Promise<Draft[]> {
   const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
-    SELECT d.* FROM "uin_drafts" d
+    SELECT d.*, ${DRAFT_ANSWERS_SUBJECT} FROM "uin_drafts" d
      WHERE d."held_by_thread_id" = ${threadId} AND ${draftScope(userId)}
      ORDER BY d."held_at" DESC
      LIMIT 20

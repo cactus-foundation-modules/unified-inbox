@@ -138,6 +138,12 @@ export type Draft = {
   heldByThreadId: string | null
   /** When that happened. */
   heldAt: Date | null
+  /** The subject of the message a reply or forward answers, read alongside the
+   *  draft so a list can say what the email will be called when it goes. A
+   *  reply keeps no subject of its own unless somebody changes it - the send
+   *  works one out from this. Null on a new message, and on a draft read by a
+   *  query that does not ask for it. */
+  answersSubject?: string | null
   createdAt: Date
   updatedAt: Date
 }

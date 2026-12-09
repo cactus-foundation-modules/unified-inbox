@@ -98,21 +98,10 @@ export function buildReferences(parent: {
 // Subjects
 // ---------------------------------------------------------------------------
 
-/** Re: on a reply, but only once however many times the conversation has
- *  turned around. */
-export function replySubject(subject: string | null | undefined): string {
-  const base = (subject ?? '').trim()
-  if (!base) return 'Re: (no subject)'
-  // Already an answer to an answer: leave it alone. Stacking "Re: Re: Re:" is
-  // what clients that get this wrong look like.
-  return /^re\s*:/i.test(base) ? base : `Re: ${base}`
-}
-
-export function forwardSubject(subject: string | null | undefined): string {
-  const base = (subject ?? '').trim()
-  if (!base) return 'Fwd: (no subject)'
-  return /^fwd?\s*:/i.test(base) ? base : `Fwd: ${base}`
-}
+// Kept in ./subjects so the browser can work out a reply's subject without
+// pulling in everything else this file needs. Re-exported for the callers that
+// have always found them here.
+export { forwardSubject, replySubject } from './subjects'
 
 // ---------------------------------------------------------------------------
 // Who a reply goes to (E13)

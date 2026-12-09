@@ -76,6 +76,25 @@ describe('draftSubjectLabel', () => {
     expect(draftSubjectLabel({ subject: '  ' })).toBe('(no subject)')
     expect(draftSubjectLabel({ subject: 'Quote 1042' })).toBe('Quote 1042')
   })
+
+  it('gives a reply the subject the email will go out under', () => {
+    const reply = { subject: null, mode: 'reply' as const, threadId: 't1', answersSubject: 'MEAVO pods' }
+    expect(draftSubjectLabel(reply)).toBe('Re: MEAVO pods')
+    expect(draftSubjectLabel({ ...reply, mode: 'reply-all' })).toBe('Re: MEAVO pods')
+    expect(draftSubjectLabel({ ...reply, answersSubject: 'RE: Pro Forma 8842' })).toBe('RE: Pro Forma 8842')
+    expect(draftSubjectLabel({ ...reply, mode: 'forward' })).toBe('Fwd: MEAVO pods')
+  })
+
+  it('keeps a subject somebody changed on a reply', () => {
+    expect(draftSubjectLabel({
+      subject: 'Revised quote', mode: 'reply', threadId: 't1', answersSubject: 'MEAVO pods',
+    })).toBe('Revised quote')
+  })
+
+  it('does not invent a subject for a new message', () => {
+    expect(draftSubjectLabel({ subject: null, mode: 'new', threadId: null, answersSubject: null }))
+      .toBe('(no subject)')
+  })
 })
 
 describe('draftPreview', () => {

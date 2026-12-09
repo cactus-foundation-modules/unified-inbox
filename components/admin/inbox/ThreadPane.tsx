@@ -843,9 +843,9 @@ export function ThreadPane({
   const openAs = draft && draft.mode !== 'new' ? draft.mode : null
 
   // Where to open the conversation, when it is not at the top. Not while the
-  // writing box is opening: somebody who came back to a half-written reply came
-  // for the box, which is at the far end of the thread from anything worth
-  // scrolling to.
+  // writing box is opening: somebody who came back to a half-written or queued
+  // reply came for the box, so the pane goes to the box instead (below) rather
+  // than leaving them at the top of a long thread to scroll for it.
   const openOn = openAs ? null : scrollToMessageId
 
   return (
@@ -1001,6 +1001,13 @@ export function ThreadPane({
             than carrying on with the last one's corrections. */}
         {openOn && (
           <ScrollToMessage key={thread.id} threadId={thread.id} targetId={messageDomId(openOn)} />
+        )}
+        {/* A conversation with this reader's own draft or scheduled reply on it
+            opens with the box out, and on the box: that is what they came
+            back for. Same settling correction as above, because the messages
+            over it grow as their frames load and push the box down. */}
+        {openAs && (
+          <ScrollToMessage key={`${thread.id}:composer`} threadId={thread.id} targetId="uin-composer" />
         )}
         {/* Before anything else, because on the conversations that have one it
             is the reason this reader is here at all: a colleague put their name

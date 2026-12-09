@@ -74,9 +74,10 @@ export function ComposerSlot(props: SlotProps) {
   //
   // `at` counts presses, so switching from Reply to Forward brings it back into
   // view as well. Not on the way in, though: a half-written draft opens the box
-  // on arrival, and scrolling to it there would fight the pane's own opening
-  // position - which is deliberately the newest message. Hence the first-run
-  // guard rather than a plain effect.
+  // on arrival, and ThreadPane already brings the pane to it then, with a
+  // correction that keeps up while the messages above settle - a second,
+  // one-off scroll from here would only fight it. Hence the first-run guard
+  // rather than a plain effect.
   const at = opened?.at ?? null
   const mode = opened?.mode ?? null
   const opening = useRef(true)

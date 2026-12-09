@@ -1,6 +1,7 @@
+import { forwardSubject, replySubject } from './subjects'
 import { inboxHref } from './list'
 import type {
-  Draft, DraftAttachment, DraftBodyFormat, DraftProduct, DraftSendState, InboxKind,
+  Draft, DraftAttachment, DraftBodyFormat, DraftMode, DraftProduct, DraftSendState, InboxKind,
 } from './types'
 
 // ---------------------------------------------------------------------------
@@ -62,9 +63,25 @@ export function draftRecipientLabel(draft: {
   return draft.threadId ? 'A reply' : 'No recipient yet'
 }
 
-export function draftSubjectLabel(draft: { subject: string | null }): string {
+/** What the email will be called. Its own subject if somebody typed one;
+ *  otherwise, on a reply or forward, the one the send will work out from the
+ *  message it answers (prepareSend in lib/send.ts) - a reply is saved with no
+ *  subject of its own, and a list of queued replies all reading "(no subject)"
+ *  says the opposite of what goes out. */
+export function draftSubjectLabel(draft: {
+  subject: string | null
+  mode?: DraftMode
+  threadId?: string | null
+  answersSubject?: string | null
+}): string {
   const subject = (draft.subject ?? '').trim()
-  return subject || '(no subject)'
+  if (subject) return subject
+  if (draft.threadId && draft.mode && draft.mode !== 'new') {
+    return draft.mode === 'forward'
+      ? forwardSubject(draft.answersSubject)
+      : replySubject(draft.answersSubject)
+  }
+  return '(no subject)'
 }
 
 /**
