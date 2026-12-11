@@ -341,6 +341,25 @@ describe.runIf(shouldRun)('the search queries, against a real database', () => {
     expect(await subjectsOf({ search: 'everyone' })).toEqual([])
   })
 
+  it('finds a domain, or half an address, on any of From, To and Cc', async () => {
+    // The index holds "sally@supplier.example" as one word, so none of these
+    // can be found through it - the live site could not find a supplier it had
+    // twenty emails with by typing the supplier's domain.
+    expect(await subjectsOf({ search: 'supplier.example' }))
+      .toEqual(['Invoice 4021 for the boardroom chairs'])
+    expect(await subjectsOf({ search: 'sally@supplier' }))
+      .toEqual(['Invoice 4021 for the boardroom chairs'])
+    expect(await subjectsOf({ search: 'customers.example' }))
+      .toEqual(['50% off storage until Friday'])
+    // Still never the conversation this reader cannot open (E17), and counted
+    // the same way it is listed.
+    expect(await queries.countThreads({ ...visible(), search: 'supplier.example' })).toBe(1)
+    // And the message that matched is the one a row opens on.
+    const [row] = await queries.listThreads({ ...visible(), search: 'builders.example' })
+    expect(row?.subject).toBe('Delivery slot for the reception desk')
+    expect(row?.matchedMessageId).not.toBeNull()
+  })
+
   it('takes a wildcard in the search box literally', async () => {
     // Unescaped, this matches every row in the table and the results are
     // nonsense. Escaped, it finds the one message with a percent sign in it.

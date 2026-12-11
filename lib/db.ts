@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db/prisma'
 import { encryptSecret, tryDecryptSecret } from '@/lib/crypto/secrets'
 import { emailEngagementFor, emptyEngagement, type EmailEngagement } from '@/lib/email/tracking/events'
-import { isValidAddress, normaliseAddress } from './addresses'
+import { isAddressSearch, isValidAddress, normaliseAddress } from './addresses'
 import { addressKey } from './contacts'
 import { preferContactName } from './people'
 import { mintPushToken } from './push-checks'
@@ -3260,24 +3260,24 @@ function filterClauses(f: ThreadListFilters): Prisma.Sql[] {
     // is asked of uin_threads alone, which is one row per conversation rather
     // than one per message, and is cheap without an index of its own.
     //
-    // An address typed into the box also counts when it is on the To or Cc
-    // line. The index only carries who a message came FROM, so a customer the
-    // site wrote to first and who never wrote back was unfindable by their own
-    // address - which is the first thing anybody types. Only for a single word
-    // with an @ in it: every word matched against the recipients would have
-    // "accounts" bring back everything ever sent to accounts@.
-    const recipients = !/\s/.test(q) && q.includes('@')
+    // An address, or part of one, typed into the box is also matched as text
+    // against From, To and Cc - see searchAddressHit for why the index alone
+    // cannot do it. A SEPARATE EXISTS, not ORed inside the first one: measured
+    // on the live site's mail, the OR inside made Postgres drop the search
+    // index and re-read every body for every search (a second, where the
+    // split shape answers in 6ms).
+    const byAddress = isAddressSearch(q)
       ? Prisma.sql` OR EXISTS (
       SELECT 1 FROM "uin_messages" mr
        WHERE mr."thread_id" = t."id"
-         AND array_to_string(mr."to_addresses" || mr."cc_addresses", ' ') ILIKE ${likeContains(q)}
+         AND (${addressMatch(q, 'mr')})
     )`
       : Prisma.empty
     where.push(Prisma.sql`(EXISTS (
       SELECT 1 FROM "uin_messages" ms
        WHERE ms."thread_id" = t."id"
          AND ${SEARCH_VECTOR} @@ ${searchQuery(q)}
-    ) OR t."subject" ILIKE ${likeContains(q)}${recipients})`)
+    ) OR t."subject" ILIKE ${likeContains(q)}${byAddress})`)
   }
   // The narrower cuts, one EXISTS each. Separate rather than folded into one
   // subquery on purpose: "from the supplier" and "with something attached" are
@@ -3555,7 +3555,7 @@ function threadListQuery(
   const q = search?.trim()
   // The newest message of each row that the words matched, by the same test
   // the WHERE clause applied to find the conversation (the full-text index,
-  // and the To/Cc line for a lone address). Asked of the page's 25 rows only,
+  // and From/To/Cc for a lone address or domain). Asked of the page's 25 rows only,
   // like the other joins here, so it costs a handful of index probes.
   const hitColumn = q ? Prisma.sql`, hit."id" AS "matched_message_id"` : Prisma.empty
   const hitJoin = q
@@ -3564,7 +3564,7 @@ function threadListQuery(
         SELECT mh."id"
           FROM "uin_messages" mh
          WHERE mh."thread_id" = t."id"
-           AND (${SEARCH_VECTOR} @@ ${searchQuery(q)}${searchRecipientsHit(q, 'mh')})
+           AND (${SEARCH_VECTOR} @@ ${searchQuery(q)}${searchAddressHit(q, 'mh')})
          ORDER BY mh."sent_at" DESC, mh."id" DESC
          LIMIT 1
       ) hit ON true`
@@ -3673,12 +3673,32 @@ function mapThreadListRow(r: Record<string, unknown>): ThreadListRow {
   }
 }
 
-/** The To/Cc half of the search test, for a single address typed into the box
- *  (see the recipients note in filterClauses), as an OR to append to the
- *  full-text test on the message aliased `alias`. Empty for anything else. */
-function searchRecipientsHit(q: string, alias: string): Prisma.Sql {
-  if (/\s/.test(q) || !q.includes('@')) return Prisma.empty
-  return Prisma.sql` OR array_to_string(${Prisma.raw(`"${alias}"."to_addresses"`)} || ${Prisma.raw(`"${alias}"."cc_addresses"`)}, ' ') ILIKE ${likeContains(q)}`
+/**
+ * The address half of the search test, as an OR to append to the full-text
+ * test on the message aliased `alias`. Empty unless isAddressSearch.
+ *
+ * The full-text index cannot find a domain or half an address, however it is
+ * asked: Postgres reads "sales@acme.co.uk" as ONE word, so "acme.co.uk",
+ * "@acme.co.uk" and "sales@acme" each match nothing - a supplier the site had
+ * twenty emails with was unfindable by its own domain. And the index only
+ * carries who a message came FROM, so a customer the site wrote to first and
+ * who never wrote back was unfindable by their own address too. So the
+ * addresses are matched as plain text, From, To and Cc together.
+ *
+ * Only for something shaped like an address: every word matched against the
+ * recipients would have "accounts" bring back everything ever sent to
+ * accounts@.
+ */
+function searchAddressHit(q: string, alias: string): Prisma.Sql {
+  return isAddressSearch(q) ? Prisma.sql` OR ${addressMatch(q, alias)}` : Prisma.empty
+}
+
+/** From, To or Cc of the message aliased `alias` containing `q`, as text. The
+ *  alias is always a literal from this file, never anything typed. */
+function addressMatch(q: string, alias: string): Prisma.Sql {
+  const like = likeContains(q)
+  const col = (name: string) => Prisma.raw(`"${alias}"."${name}"`)
+  return Prisma.sql`${col('from_address')} ILIKE ${like} OR array_to_string(${col('to_addresses')} || ${col('cc_addresses')}, ' ') ILIKE ${like}`
 }
 
 export async function listThreads(f: ThreadListFilters): Promise<ThreadListRow[]> {
