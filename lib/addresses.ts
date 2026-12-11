@@ -322,22 +322,3 @@ function withoutSender(
     cc: drop(headers.cc),
   }
 }
-
-/**
- * Whether what was typed into the inbox search box looks like an address or a
- * piece of one: a single word with an @ in it ("sam@", "@acme.co.uk",
- * "sam@acme.co.uk"), or a bare domain ("acme.com", "acme.co.uk"). Those are
- * matched as text against the From, To and Cc lines, because the full-text
- * index holds a whole address as one word and cannot find part of it (see
- * searchAddressHit in db.ts).
- *
- * A plain word never counts, or "accounts" would bring back everything ever
- * sent to accounts@. Nor does a number with a point in it: "3.5" is a
- * measurement, not a domain.
- */
-export function isAddressSearch(q: string): boolean {
-  const value = q.trim()
-  if (!value || /\s/.test(value)) return false
-  if (value.includes('@')) return true
-  return /^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)*\.\p{L}{2,}$/u.test(value)
-}

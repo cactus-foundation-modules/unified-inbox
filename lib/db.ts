@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db/prisma'
 import { encryptSecret, tryDecryptSecret } from '@/lib/crypto/secrets'
 import { emailEngagementFor, emptyEngagement, type EmailEngagement } from '@/lib/email/tracking/events'
-import { isAddressSearch, isValidAddress, normaliseAddress } from './addresses'
+import { isValidAddress, normaliseAddress } from './addresses'
+import { isAddressSearch, isNameWord, searchPhoneDigits } from './search-shape'
 import { addressKey } from './contacts'
 import { preferContactName } from './people'
 import { mintPushToken } from './push-checks'
@@ -3255,29 +3256,10 @@ function filterClauses(f: ThreadListFilters): Prisma.Sql[] {
     // conversation in an inbox the reader cannot open is never fetched, never
     // counted and never paged.
     //
-    // The conversation's own subject is also matched on any part of it, so a
-    // fragment of a reference - "0025" of PO-00025 - still finds it. That half
-    // is asked of uin_threads alone, which is one row per conversation rather
-    // than one per message, and is cheap without an index of its own.
-    //
-    // An address, or part of one, typed into the box is also matched as text
-    // against From, To and Cc - see searchAddressHit for why the index alone
-    // cannot do it. A SEPARATE EXISTS, not ORed inside the first one: measured
-    // on the live site's mail, the OR inside made Postgres drop the search
-    // index and re-read every body for every search (a second, where the
-    // split shape answers in 6ms).
-    const byAddress = isAddressSearch(q)
-      ? Prisma.sql` OR EXISTS (
-      SELECT 1 FROM "uin_messages" mr
-       WHERE mr."thread_id" = t."id"
-         AND (${addressMatch(q, 'mr')})
-    )`
-      : Prisma.empty
-    where.push(Prisma.sql`(EXISTS (
-      SELECT 1 FROM "uin_messages" ms
-       WHERE ms."thread_id" = t."id"
-         AND ${SEARCH_VECTOR} @@ ${searchQuery(q)}
-    ) OR t."subject" ILIKE ${likeContains(q)}${byAddress})`)
+    // What else counts besides the words of the mail - the subject, the
+    // addresses, the contact's name, a phone number - and why each is shaped as
+    // it is, is on searchClause.
+    where.push(searchClause(q))
   }
   // The narrower cuts, one EXISTS each. Separate rather than folded into one
   // subquery on purpose: "from the supplier" and "with something attached" are
@@ -3392,37 +3374,57 @@ function filterClauses(f: ThreadListFilters): Prisma.Sql[] {
  * is still ANDed round all of it (E17) - and nothing on it is ever shown.
  */
 function searchQuery(q: string): Prisma.Sql {
-  const words = q.split(/\s+/).filter(Boolean)
-  const exact = words.some((w) => w.includes('"') || w.startsWith('-') || w.toLowerCase() === 'or')
-  if (exact) return Prisma.sql`websearch_to_tsquery('english', ${q})`
-  const parts = words.map((word) => {
-    // Anything that is not plain letters and digits - an address, a reference
-    // with a hyphen in it - goes through the parser as it stands, which is what
-    // the search did before and what finds PO-00025.
-    if (!/^[\p{L}\p{N}]+$/u.test(word)) return Prisma.sql`plainto_tsquery('english', ${word})`
-    // Letters and digits only, so the `:*` cannot meet anything to_tsquery
-    // would read as syntax.
-    const prefix = Prisma.sql`to_tsquery('english', ${`${word}:*`})`
-    const lower = word.toLowerCase()
-    if (!/^\p{L}{4,30}$/u.test(word)) return prefix
-    // No near neighbours - or a word spelt right - makes the guess null, and
-    // the coalesce falls back to the prefix alone. Not an empty tsquery ORed
-    // on instead: spelling one out has Postgres log a notice on every search.
-    return Prisma.sql`coalesce(${prefix} || (
-      SELECT to_tsquery('english', string_agg(near."term", ' | '))
-        FROM (
-          SELECT st."term" FROM "uin_search_terms" st
-           WHERE st."term" % ${lower}
-             AND NOT EXISTS (
-               SELECT 1 FROM "uin_search_terms" known
-                WHERE starts_with(known."term", ${lower})
-             )
-           ORDER BY st."term" <-> ${lower}
-           LIMIT 3
-        ) near
-    ), ${prefix})`
-  })
-  return Prisma.sql`(${Prisma.join(parts, ' && ')})`
+  if (isExactSearch(q)) return Prisma.sql`websearch_to_tsquery('english', ${q})`
+  return Prisma.sql`(${Prisma.join(searchWords(q).map(wordQuery), ' && ')})`
+}
+
+/** The words of a search, as typed. */
+function searchWords(q: string): string[] {
+  return q.split(/\s+/).filter(Boolean)
+}
+
+/** Whether somebody typed the search operators - see searchQuery. */
+function isExactSearch(q: string): boolean {
+  return searchWords(q).some((w) => w.includes('"') || w.startsWith('-') || w.toLowerCase() === 'or')
+}
+
+/** One word of a forgiving search, as a tsquery - see searchQuery. */
+function wordQuery(word: string): Prisma.Sql {
+  // Anything that is not plain letters and digits - an address, a reference
+  // with a hyphen in it - goes through the parser as it stands, which is what
+  // the search did before and what finds PO-00025.
+  if (!/^[\p{L}\p{N}]+$/u.test(word)) return Prisma.sql`plainto_tsquery('english', ${word})`
+  // Letters and digits only, so the `:*` cannot meet anything to_tsquery
+  // would read as syntax.
+  //
+  // The word as a whole word (stemmed, so "chairs" finds chair) OR the word as
+  // typed as the start of one (unstemmed, so "invoi" finds invoice). NOT the
+  // stem as the start of one, which is what this used to be: "dams" stems to
+  // "dam", and "dam:*" is every email that ever mentioned damage - a hundred
+  // conversations burying the supplier somebody was looking for. A word the
+  // search throws away ("the") stays thrown away rather than becoming "the:*"
+  // and having to turn up somewhere: wordClause takes an empty query as met.
+  const prefix = Prisma.sql`(SELECT CASE WHEN numnode(e.q) = 0 THEN e.q
+                               ELSE e.q || to_tsquery('simple', ${`${word}:*`}) END
+                          FROM (SELECT to_tsquery('english', ${word}) AS q) e)`
+  const lower = word.toLowerCase()
+  if (!/^\p{L}{4,30}$/u.test(word)) return prefix
+  // No near neighbours - or a word spelt right - makes the guess null, and
+  // the coalesce falls back to the prefix alone. Not an empty tsquery ORed
+  // on instead: spelling one out has Postgres log a notice on every search.
+  return Prisma.sql`coalesce(${prefix} || (
+    SELECT to_tsquery('english', string_agg(near."term", ' | '))
+      FROM (
+        SELECT st."term" FROM "uin_search_terms" st
+         WHERE st."term" % ${lower}
+           AND NOT EXISTS (
+             SELECT 1 FROM "uin_search_terms" known
+              WHERE starts_with(known."term", ${lower})
+           )
+         ORDER BY st."term" <-> ${lower}
+         LIMIT 3
+      ) near
+  ), ${prefix})`
 }
 
 /**
@@ -3553,10 +3555,11 @@ function threadListQuery(
 ): Prisma.Sql {
   const order = oldestFirst ? THREAD_LIST_ORDER_OLDEST : THREAD_LIST_ORDER
   const q = search?.trim()
-  // The newest message of each row that the words matched, by the same test
-  // the WHERE clause applied to find the conversation (the full-text index,
-  // and From/To/Cc for a lone address or domain). Asked of the page's 25 rows only,
-  // like the other joins here, so it costs a handful of index probes.
+  // The message a row opens on: the newest one holding every word, failing
+  // that the newest holding any of them or naming a matching address (see
+  // messageHit). Null when only the contact's name matched - the row then
+  // opens as any other. Asked of the page's 25 rows only, like the other joins
+  // here, so it costs a handful of index probes.
   const hitColumn = q ? Prisma.sql`, hit."id" AS "matched_message_id"` : Prisma.empty
   const hitJoin = q
     ? Prisma.sql`
@@ -3564,8 +3567,8 @@ function threadListQuery(
         SELECT mh."id"
           FROM "uin_messages" mh
          WHERE mh."thread_id" = t."id"
-           AND (${SEARCH_VECTOR} @@ ${searchQuery(q)}${searchAddressHit(q, 'mh')})
-         ORDER BY mh."sent_at" DESC, mh."id" DESC
+           AND (${messageHit(q, 'mh')})
+         ORDER BY (${SEARCH_VECTOR} @@ ${searchQuery(q)}) DESC, mh."sent_at" DESC, mh."id" DESC
          LIMIT 1
       ) hit ON true`
     : Prisma.empty
@@ -3674,31 +3677,233 @@ function mapThreadListRow(r: Record<string, unknown>): ThreadListRow {
 }
 
 /**
- * The address half of the search test, as an OR to append to the full-text
- * test on the message aliased `alias`. Empty unless isAddressSearch.
+ * The search box's whole test of a conversation, ANDed into the list's WHERE.
+ *
+ * Correlated on purpose, and measured rather than assumed: on 14,000
+ * conversations and 31,000 messages with ordinary varied text, the full-text
+ * half plans as a bitmap scan of uin_messages_search_idx feeding a semi join.
+ * A warning for whoever measures this next: a fixture where every message
+ * carries the same words makes the search term match half the table, and
+ * Postgres then correctly ignores the index and scans - which reads exactly
+ * like a missing index and is nothing of the kind.
+ *
+ * E17: ANDed with the visibility clause inside one WHERE, so a conversation in
+ * an inbox the reader cannot open is never fetched, never counted and never
+ * paged.
+ *
+ * EACH WORD on its own, and a word counts if the conversation has it anywhere
+ * it could be (wordClause): in the text of any message, in the subject, at the
+ * start of an outside address, or at the start of the contact's or their
+ * organisation's name. So "acme invoice" finds the conversation with somebody
+ * @acme.co.uk in which an invoice came up, even though "acme" is in no
+ * message's text. All the words must count, as before - but in the
+ * conversation, rather than all in one message, which is what somebody
+ * searching their mail means.
+ *
+ * Three shapes are asked of the whole query instead:
+ * - the search operators (quotes, minus, OR) - exact, as it always was;
+ * - an address or a domain - searchAddressMatch;
+ * - a phone number - phoneMatch, since "07700 900123" is one thing typed with
+ *   a space in it, not two words.
+ * Each still takes the full-text index and the subject alongside.
+ *
+ * Every piece is its own EXISTS, never ORed together inside one: measured on
+ * the live site's mail, an OR inside the full-text subquery made Postgres drop
+ * the search index and re-read every body (a second, where this shape answers
+ * in under 10ms).
+ */
+function searchClause(q: string): Prisma.Sql {
+  const phone = searchPhoneDigits(q)
+  if (isExactSearch(q) || phone || isAddressSearch(q)) {
+    const extra = phone
+      ? Prisma.sql` OR ${phoneMatch(phone)}`
+      : isAddressSearch(q)
+        ? Prisma.sql` OR EXISTS (
+      SELECT 1 FROM "uin_messages" mr
+       WHERE mr."thread_id" = t."id"
+         AND (${searchAddressMatch(q, 'mr')})
+    )`
+        : Prisma.empty
+    return Prisma.sql`(EXISTS (
+      SELECT 1 FROM "uin_messages" ms
+       WHERE ms."thread_id" = t."id"
+         AND ${SEARCH_VECTOR} @@ ${searchQuery(q)}
+    ) OR t."subject" ILIKE ${likeContains(q)}${extra})`
+  }
+  return Prisma.sql`(${Prisma.join(searchWords(q).map(wordClause), ' AND ')})`
+}
+
+/**
+ * One word of an ordinary search, true when the conversation has it anywhere
+ * (see searchClause).
+ *
+ * A word the text search throws away - "the", "and" - makes an empty tsquery,
+ * and is taken as met rather than as unfindable, the way it always was when
+ * the words were one query: "the acme order" must not find nothing because
+ * no message contains "the" in the index.
+ */
+function wordClause(word: string): Prisma.Sql {
+  const query = wordQuery(word)
+  const byName = isNameWord(word)
+    ? Prisma.sql`
+       OR EXISTS (
+         SELECT 1 FROM "uin_messages" ma
+          WHERE ma."thread_id" = t."id"
+            AND ${outsideAddressStarts(word, 'ma')}
+       )
+       OR ${contactNameStarts(word)}`
+    : Prisma.empty
+  return Prisma.sql`(
+       numnode(${query}) = 0
+       OR EXISTS (
+         SELECT 1 FROM "uin_messages" ms
+          WHERE ms."thread_id" = t."id"
+            AND ${SEARCH_VECTOR} @@ ${query}
+       )
+       OR t."subject" ILIKE ${likeContains(word)}${byName}
+     )`
+}
+
+/** A regular expression for "a word starting with this". Only ever built from
+ *  an isNameWord word, which is letters and digits and nothing a regular
+ *  expression could read as syntax. */
+function wordStart(word: string): string {
+  return `\\m${word.toLowerCase()}`
+}
+
+/**
+ * Whether any address on the message aliased `alias` - From, To or Cc - that
+ * is NOT one of the site's own has a part starting with `word`: "acme" meets
+ * sales@acme.co.uk, and so does "sales".
+ *
+ * The site's own addresses are left out, which is what makes it safe to ask
+ * of a plain word at all: every email that ever came in is To one of them, so
+ * "hello" would otherwise find everything ever sent to hello@, and the site's
+ * own name would find all of it. "Its own" is every domain an inbox here sends
+ * from, so a colleague's personal address on the same domain is left out too.
+ */
+function outsideAddressStarts(word: string, alias: string): Prisma.Sql {
+  const col = (name: string) => Prisma.raw(`"${alias}"."${name}"`)
+  return Prisma.sql`EXISTS (
+            SELECT 1 FROM unnest(ARRAY[${col('from_address')}] || ${col('to_addresses')} || ${col('cc_addresses')}) AS a(addr)
+             WHERE a.addr ~* ${wordStart(word)}
+               AND split_part(lower(a.addr), '@', 2) NOT IN (
+                 SELECT split_part(lower(i."address"), '@', 2) FROM "uin_inboxes" i WHERE i."address" LIKE '%@%'
+               )
+          )`
+}
+
+/**
+ * Whether the conversation's contact - the person it is linked to (or whoever
+ * they were merged into), their organisation, the organisation it is linked to
+ * directly, or the name a merge chose to show - has a name, or an organisation
+ * domain, with a word starting with `word`. So "garnett" finds every
+ * conversation with K Garnett, including the ones where only we wrote and her
+ * name is on no message.
+ */
+function contactNameStarts(word: string): Prisma.Sql {
+  const re = wordStart(word)
+  return Prisma.sql`(
+         EXISTS (
+           SELECT 1 FROM "uin_people" pp
+             LEFT JOIN "uin_people" pw ON pw."id" = pp."merged_into_id"
+             LEFT JOIN "uin_organisations" o ON o."id" = COALESCE(pw."organisation_id", pp."organisation_id")
+            WHERE pp."id" = t."person_id"
+              AND concat_ws(' ', pp."display_name", pp."first_name", pp."last_name",
+                                 pw."display_name", pw."first_name", pw."last_name",
+                                 o."name", o."domain") ~* ${re}
+         )
+         OR EXISTS (
+           SELECT 1 FROM "uin_organisations" ot
+            WHERE ot."id" = t."organisation_id"
+              AND concat_ws(' ', ot."name", ot."domain") ~* ${re}
+         )
+         OR concat_ws(' ', t."contact_name", t."contact_address") ~* ${re}
+       )`
+}
+
+/**
+ * A stored phone number brought down to the form searchPhoneDigits gives what
+ * was typed: digits only, without an international 00 or +, then without the
+ * UK's 44 or the trunk 0. The two MUST stay in step, or a number typed one way
+ * stops finding the same number stored the other.
+ */
+function phoneKeySql(column: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`regexp_replace(regexp_replace(coalesce(${column}, ''), '\\D', '', 'g'), '^(00)?(44|0)', '')`
+}
+
+/**
+ * Whether the conversation involves the phone number `digits` (from
+ * searchPhoneDigits), or a run of it: a call or text from it, a text
+ * conversation with it, the number a merge chose to show, or a number on the
+ * linked contact's card or their organisation's.
+ */
+function phoneMatch(digits: string): Prisma.Sql {
+  const like = `%${digits}%`
+  return Prisma.sql`(
+      EXISTS (
+        SELECT 1 FROM "uin_messages" mp
+         WHERE mp."thread_id" = t."id" AND mp."from_phone" IS NOT NULL
+           AND ${phoneKeySql(Prisma.sql`mp."from_phone"`)} LIKE ${like}
+      )
+      OR (t."channel" <> 'email' AND ${phoneKeySql(Prisma.sql`t."external_id"`)} LIKE ${like})
+      OR ${phoneKeySql(Prisma.sql`t."contact_address"`)} LIKE ${like}
+      OR EXISTS (
+        SELECT 1 FROM "uin_people" pp
+          LEFT JOIN "uin_people" pw ON pw."id" = pp."merged_into_id"
+          JOIN "uin_person_identities" pi
+            ON pi."person_id" IN (pp."id", pw."id") AND pi."kind" = 'phone'
+         WHERE pp."id" = t."person_id"
+           AND ${phoneKeySql(Prisma.sql`pi."value"`)} LIKE ${like}
+      )
+      OR EXISTS (
+        SELECT 1 FROM "uin_organisations" op
+         WHERE op."id" = t."organisation_id"
+           AND ${phoneKeySql(Prisma.sql`op."phone"`)} LIKE ${like}
+      )
+    )`
+}
+
+/**
+ * The test for which message of a found conversation it opens on (see the
+ * lateral in threadListQuery): any message holding any of the words, or
+ * naming an address the search matched. Kept loose on purpose - the ORDER BY
+ * there puts a message holding every word first.
+ */
+function messageHit(q: string, alias: string): Prisma.Sql {
+  if (isExactSearch(q) || searchPhoneDigits(q)) {
+    const phone = searchPhoneDigits(q)
+    const byPhone = phone
+      ? Prisma.sql` OR ${phoneKeySql(Prisma.raw(`"${alias}"."from_phone"`))} LIKE ${`%${phone}%`}`
+      : Prisma.empty
+    return Prisma.sql`${SEARCH_VECTOR} @@ ${searchQuery(q)}${byPhone}`
+  }
+  if (isAddressSearch(q)) {
+    return Prisma.sql`${SEARCH_VECTOR} @@ ${searchQuery(q)} OR ${searchAddressMatch(q, alias)}`
+  }
+  const words = searchWords(q)
+  const any = Prisma.sql`${SEARCH_VECTOR} @@ (${Prisma.join(words.map(wordQuery), ' || ')})`
+  const byAddress = words.filter(isNameWord).map((w) => Prisma.sql` OR ${outsideAddressStarts(w, alias)}`)
+  return byAddress.length > 0 ? Prisma.sql`${any}${Prisma.join(byAddress, '')}` : any
+}
+
+/**
+ * An address, half of one or a domain (isAddressSearch) found as text on From,
+ * To or Cc of the message aliased `alias`.
  *
  * The full-text index cannot find a domain or half an address, however it is
  * asked: Postgres reads "sales@acme.co.uk" as ONE word, so "acme.co.uk",
  * "@acme.co.uk" and "sales@acme" each match nothing - a supplier the site had
  * twenty emails with was unfindable by its own domain. And the index only
  * carries who a message came FROM, so a customer the site wrote to first and
- * who never wrote back was unfindable by their own address too. So the
- * addresses are matched as plain text, From, To and Cc together.
+ * who never wrote back was unfindable by their own address too.
  *
- * Only for something shaped like an address: every word matched against the
- * recipients would have "accounts" bring back everything ever sent to
- * accounts@.
+ * The alias is always a literal from this file, never anything typed.
  */
-function searchAddressHit(q: string, alias: string): Prisma.Sql {
-  return isAddressSearch(q) ? Prisma.sql` OR ${addressMatch(q, alias)}` : Prisma.empty
-}
-
-/** From, To or Cc of the message aliased `alias` containing `q`, as text. The
- *  alias is always a literal from this file, never anything typed. */
-function addressMatch(q: string, alias: string): Prisma.Sql {
+function searchAddressMatch(q: string, alias: string): Prisma.Sql {
   const like = likeContains(q)
   const col = (name: string) => Prisma.raw(`"${alias}"."${name}"`)
-  return Prisma.sql`${col('from_address')} ILIKE ${like} OR array_to_string(${col('to_addresses')} || ${col('cc_addresses')}, ' ') ILIKE ${like}`
+  return Prisma.sql`(${col('from_address')} ILIKE ${like} OR array_to_string(${col('to_addresses')} || ${col('cc_addresses')}, ' ') ILIKE ${like})`
 }
 
 export async function listThreads(f: ThreadListFilters): Promise<ThreadListRow[]> {

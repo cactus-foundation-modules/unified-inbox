@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import {
   addressDomain,
   internalSides,
-  isAddressSearch,
   isValidAddress,
   namedInboxIds,
   normaliseAddress,
@@ -478,19 +477,5 @@ describe('namedInboxIds', () => {
 
   it('never lets the catch-all claim mail that did not name it', () => {
     expect(namedInboxIds({ to: ['someone@elsewhere.com'], cc: ['nobody@deskwell.co.uk'] }, inboxes)).toEqual([])
-  })
-})
-
-describe('isAddressSearch', () => {
-  it('takes a domain or any piece of an address as an address', () => {
-    for (const q of ['dams.com', 'dams.co.uk', 'mail.dams.com', '@dams.com', 'sales@', 'sales@dams', 'sales@dams.com', '  dams.com  ']) {
-      expect(isAddressSearch(q), q).toBe(true)
-    }
-  })
-
-  it('leaves plain words, numbers and sentences to the full-text search', () => {
-    for (const q of ['', 'dams', 'accounts', '3.5', 'PO-00025', 'dams.com invoice', 'v1.2', 'deskwell.']) {
-      expect(isAddressSearch(q), q).toBe(false)
-    }
   })
 })

@@ -191,7 +191,7 @@ describe.runIf(shouldRun)('the search queries, against a real database', () => {
           to: ['sales@example.co.uk'],
           cc: [],
           subject: 'Delivery slot for the reception desk',
-          body: 'Can the reception desk arrive on a Tuesday morning rather than a Friday.',
+          body: 'Can the reception desk arrive on a Tuesday morning rather than a Friday. The last one came damaged.',
           hasAttachments: false,
         },
       ],
@@ -210,6 +210,40 @@ describe.runIf(shouldRun)('the search queries, against a real database', () => {
           cc: [],
           subject: '50% off storage until Friday',
           body: 'Half price pedestals and cupboards while stocks last.',
+          hasAttachments: false,
+        },
+      ],
+    })
+    // Only ever written TO, by us, and linked to a contact whose name and
+    // number are on no message: the case for finding a conversation by the
+    // company's bare name, the person's surname and their phone.
+    const org = await db.$queryRawUnsafe<{ id: string }[]>(
+      `INSERT INTO "uin_organisations" ("name", "domain") VALUES ('Widgetco Trading', 'widgetco.example') RETURNING "id"`,
+    )
+    const person = await db.$queryRawUnsafe<{ id: string }[]>(
+      `INSERT INTO "uin_people" ("display_name", "first_name", "last_name", "primary_email", "organisation_id")
+       VALUES ('Kerry Garnett', 'Kerry', 'Garnett', 'orders@widgetco.example', $1) RETURNING "id"`,
+      org[0]!.id,
+    )
+    await db.$executeRawUnsafe(
+      `INSERT INTO "uin_person_identities" ("person_id", "kind", "value", "match_value")
+       VALUES ($1, 'phone', '+447700900123', '+447700900123')`,
+      person[0]!.id,
+    )
+    await seed({
+      inboxId: salesId,
+      personId: person[0]!.id,
+      subject: 'Your quotation is ready',
+      lastMessageAt: '2026-07-15T08:00:00Z',
+      messages: [
+        {
+          direction: 'out',
+          fromName: 'Deskwell',
+          fromAddress: 'sales@example.co.uk',
+          to: ['orders@widgetco.example'],
+          cc: [],
+          subject: 'Your quotation is ready',
+          body: 'Please find the pricing for the meeting room attached. The panels come from Dams.',
           hasAttachments: false,
         },
       ],
@@ -237,6 +271,7 @@ describe.runIf(shouldRun)('the search queries, against a real database', () => {
 
   async function seed(thread: {
     inboxId: string
+    personId?: string
     subject: string
     lastMessageAt: string
     messages: Array<{
@@ -262,6 +297,9 @@ describe.runIf(shouldRun)('the search queries, against a real database', () => {
       thread.messages.length,
     )
     const threadId = rows[0]!.id
+    if (thread.personId) {
+      await db.$executeRawUnsafe(`UPDATE "uin_threads" SET "person_id" = $1 WHERE "id" = $2`, thread.personId, threadId)
+    }
     for (const message of thread.messages) {
       await db.$executeRawUnsafe(
         `INSERT INTO "uin_messages"
@@ -336,9 +374,49 @@ describe.runIf(shouldRun)('the search queries, against a real database', () => {
     // Part of one still counts, as it does on the To line of the dialog.
     expect(await subjectsOf({ search: '@customers.example' }))
       .toEqual(['50% off storage until Friday'])
-    // A plain word is not asked of the recipients, or "accounts" would be
-    // everything ever sent to accounts@.
-    expect(await subjectsOf({ search: 'everyone' })).toEqual([])
+    // A plain word finds an outside address that starts with it...
+    expect(await subjectsOf({ search: 'everyone' })).toEqual(['50% off storage until Friday'])
+    // ...but never one of the site's own, or "accounts" would be everything
+    // ever sent or copied to accounts@.
+    expect(await subjectsOf({ search: 'accounts' })).toEqual([])
+  })
+
+  it('finds a company by its bare name, a contact by their surname, and either beside other words', async () => {
+    // "widgetco" is in no message's text: only in the address it went to and
+    // on the contact's organisation.
+    expect(await subjectsOf({ search: 'widgetco' })).toEqual(['Your quotation is ready'])
+    expect(await subjectsOf({ search: 'Widget' })).toEqual(['Your quotation is ready'])
+    // Nobody ever wrote her name in a message - it is only on the contact.
+    expect(await subjectsOf({ search: 'garnett' })).toEqual(['Your quotation is ready'])
+    // Each word may be met in a different place: the company in the address,
+    // "pricing" in the text.
+    expect(await subjectsOf({ search: 'widgetco pricing' })).toEqual(['Your quotation is ready'])
+    expect(await subjectsOf({ search: 'widgetco boardroom' })).toEqual([])
+    // A word the search throws away is not a word nobody wrote.
+    expect(await subjectsOf({ search: 'the widgetco' })).toEqual(['Your quotation is ready'])
+    expect(await queries.countThreads({ ...visible(), search: 'garnett' })).toBe(1)
+    // And it opens on the message that named the address.
+    const [row] = await queries.listThreads({ ...visible(), search: 'widgetco' })
+    expect(row?.matchedMessageId).not.toBeNull()
+  })
+
+  it('does not let a whole word find every longer word its stem starts', async () => {
+    // "dams" stems to "dam"; "dam" as the start of a word is "damaged". A
+    // search for a supplier called Dams must find Dams, not every damage
+    // complaint as well. (Dams has to be in the mail for this: a word the mail
+    // never contains is taken for a misspelling, and "damaged" is then a fair
+    // guess at what was meant.)
+    expect(await subjectsOf({ search: 'dams' })).toEqual(['Your quotation is ready'])
+    // Half a word as typed still finds the whole one.
+    expect(await subjectsOf({ search: 'damag' })).toEqual(['Delivery slot for the reception desk'])
+    expect(await subjectsOf({ search: 'damaged' })).toEqual(['Delivery slot for the reception desk'])
+  })
+
+  it('finds a phone number however it is typed', async () => {
+    for (const q of ['07700900123', '07700 900123', '+44 7700 900123', '900123']) {
+      expect(await subjectsOf({ search: q }), q).toEqual(['Your quotation is ready'])
+    }
+    expect(await subjectsOf({ search: '07700 900999' })).toEqual([])
   })
 
   it('finds a domain, or half an address, on any of From, To and Cc', async () => {
