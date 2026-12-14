@@ -2691,8 +2691,10 @@ export async function findThreadByKey(inboxId: string, threadKey: string): Promi
 //   scan of every email the site holds.
 // ---------------------------------------------------------------------------
 
-/** The search expression, in one place, shared by the index and the query. */
-const SEARCH_VECTOR = Prisma.sql`to_tsvector('english',
+/** The search expression, in one place, shared by the index and the query.
+ *  Exported for lib/related-threads.ts, which asks the same index a different
+ *  question and must spell the expression the same way to be allowed to. */
+export const SEARCH_VECTOR = Prisma.sql`to_tsvector('english',
             coalesce("subject", '') || ' ' ||
             coalesce("from_name", '') || ' ' ||
             coalesce("from_address", '') || ' ' ||
@@ -4830,14 +4832,21 @@ export async function insertNote(data: {
   channel: string
   bodyHtml: string
   bodyText: string
-  authorUserId: string
+  /** Null for a note whose writer's account has gone since - one carried over
+   *  from a draft (lib/draft-notes.ts) can be. */
+  authorUserId: string | null
+  /** When it was written, for a note written somewhere else first - a note on
+   *  a draft keeps its own time when it moves onto the conversation. Now when
+   *  left out. */
+  sentAt?: Date
 }): Promise<string> {
   const rows = await prisma.$queryRaw<{ id: string }[]>`
     INSERT INTO "uin_messages"
       ("thread_id", "direction", "channel", "body_html", "body_text", "snippet",
        "sent_at", "source", "author_user_id")
     VALUES (${data.threadId}, 'note', ${data.channel}, ${data.bodyHtml}, ${data.bodyText},
-            ${data.bodyText.slice(0, 200)}, now(), 'manual', ${data.authorUserId})
+            ${data.bodyText.slice(0, 200)}, COALESCE(${data.sentAt ?? null}::timestamp, now()), 'manual',
+            ${data.authorUserId})
     RETURNING "id"
   `
   return rows[0]!.id
@@ -8285,8 +8294,13 @@ export async function threadsDueForRetention(
   keepLinked: boolean,
   limit: number,
 ): Promise<RetentionCandidate[]> {
+  // A record of another module's, not another conversation: two old
+  // conversations attached to each other are no reason to keep either, and
+  // the setting says orders, purchase orders and quotes.
   const linkCheck = Prisma.sql`EXISTS (
-    SELECT 1 FROM "uin_record_links" rl WHERE rl."thread_id" = t."id"
+    SELECT 1 FROM "uin_record_links" rl
+     WHERE rl."thread_id" = t."id"
+       AND NOT (rl."module_name" = 'unified-inbox' AND rl."record_type" = 'thread')
   )`
   const where: Prisma.Sql[] = [
     Prisma.sql`t."last_message_at" < ${cutoff}`,

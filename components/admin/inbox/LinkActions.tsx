@@ -85,7 +85,11 @@ export function LinkActions({
   )
 }
 
-export type LinkKindChoice = { id: 'order' | 'po' | 'quote'; label: string }
+/** What can be put on a conversation as context: a record of another module's,
+ *  or another conversation (lib/related-threads.ts). */
+export type ContextKind = 'order' | 'po' | 'quote' | 'thread'
+
+export type LinkKindChoice = { id: ContextKind; label: string }
 
 type Suggestion = {
   reference: string
@@ -114,17 +118,25 @@ function shorten(value: string, max = 24): string {
  * Which kind it opens on is decided on the server from what the inbox is used
  * for, so purchasing's address offers purchase orders and the shop's offers
  * orders without anybody choosing twice.
+ *
+ * Another conversation is one more kind on the same list. Opened with nothing
+ * typed, it offers the conversations that mention the same names, places and
+ * numbers as this one, most alike first - the customer's own email behind a
+ * request for a quote sent to a supplier, say. Typing searches by address,
+ * subject or anything in the messages, as the search box does. There is no
+ * adding one "by its number": a conversation is chosen off the list or not at
+ * all.
  */
 export function AddLink({
   threadId, kinds, defaultKind,
 }: {
   threadId: string
   kinds: LinkKindChoice[]
-  defaultKind: 'order' | 'po' | 'quote' | null
+  defaultKind: ContextKind | null
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
-  const [kind, setKind] = useState<'order' | 'po' | 'quote'>(defaultKind ?? kinds[0]?.id ?? 'order')
+  const [kind, setKind] = useState<ContextKind>(defaultKind ?? kinds[0]?.id ?? 'order')
   const [term, setTerm] = useState('')
   const [results, setResults] = useState<Suggestion[]>([])
   const [searching, setSearching] = useState(false)
@@ -153,7 +165,9 @@ export function AddLink({
         .finally(() => { if (mine === request.current) setSearching(false) })
       // Long enough that typing a six-figure order number is one search rather
       // than six, short enough that it feels like the list is keeping up.
-    }, term.trim() ? 250 : 0)
+      // Searching the mail is a bigger question than looking up a number, so
+      // it waits a little longer for somebody to stop typing.
+    }, term.trim() ? (kind === 'thread' ? 350 : 250) : 0)
     return () => clearTimeout(timer)
   }, [open, kind, term, threadId])
 
@@ -198,6 +212,7 @@ export function AddLink({
 
   const typed = term.trim()
   const first = results[0]
+  const conversations = kind === 'thread'
 
   return (
     <div className="uin-ctx-add">
@@ -206,7 +221,7 @@ export function AddLink({
           <label className="sr-only" htmlFor="uin-link-kind">What kind of record</label>
           <select id="uin-link-kind" value={kind} disabled={busy}
                   onChange={(e) => {
-                    setKind(e.target.value as 'order' | 'po' | 'quote')
+                    setKind(e.target.value as ContextKind)
                     setResults([])
                     setSearching(true)
                     setError('')
@@ -222,15 +237,17 @@ export function AddLink({
         id="uin-link-ref"
         value={term}
         disabled={busy}
-        placeholder="Number, name or address"
+        placeholder={conversations ? 'Address, subject or words' : 'Number, name or address'}
         onChange={(e) => { setTerm(e.target.value); setSearching(true) }}
         // Return takes the record at the top of the list, because that is the
         // one somebody typing "12" is looking at. Adding the raw "12" is
-        // still there, on the button that says so in as many words.
+        // still there, on the button that says so in as many words - except
+        // for a conversation, which has no number anybody would type.
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return
           e.preventDefault()
-          void add(first ? first.reference : typed)
+          if (first) void add(first.reference)
+          else if (!conversations) void add(typed)
         }}
       />
 
@@ -244,6 +261,9 @@ export function AddLink({
             : typed ? 'Nothing matches that.' : ''}
       </p>
 
+      {conversations && !typed && results.length > 0 && (
+        <p className="uin-ctx-sub">Mentioning the same names, places and numbers, most alike first.</p>
+      )}
       {results.length > 0 ? (
         <ul className="uin-ctx-picker">
           {results.map((r) => (
@@ -262,14 +282,18 @@ export function AddLink({
         <p className="uin-ctx-sub">
           {searching
             ? 'Looking...'
-            : typed
-              ? 'Nothing here matches that. Add it by its number if you know it is right.'
-              : 'Nothing to choose from yet.'}
+            : conversations
+              ? typed
+                ? 'No conversation you can open matches that.'
+                : 'Nothing else mentions the same names, places or numbers. Search by address, subject or words.'
+              : typed
+                ? 'Nothing here matches that. Add it by its number if you know it is right.'
+                : 'Nothing to choose from yet.'}
         </p>
       )}
 
       <div className="uin-ctx-add-actions">
-        {typed && (
+        {typed && !conversations && (
           <button type="button" className="btn btn-primary btn-sm" disabled={busy}
                   onClick={() => add(typed)}>
             {/* Whatever was pasted in there is not allowed to set how wide the

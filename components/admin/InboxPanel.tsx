@@ -79,8 +79,12 @@ import { attachableKinds, loadContext, loadHints } from '@/modules/unified-inbox
 import { defaultLinkKind } from '@/modules/unified-inbox/lib/link-kinds'
 import { modulesForInbox } from '@/modules/unified-inbox/lib/module-senders'
 import { draftBodyText, draftDerivedSubject, forComposer } from '@/modules/unified-inbox/lib/drafts'
+import { listDraftNotes } from '@/modules/unified-inbox/lib/draft-notes'
+import { starredFoldersFor } from '@/modules/unified-inbox/lib/starred-folders'
 import { canAddProducts as canAddProductsFor, resolveProducts } from '@/modules/unified-inbox/lib/products'
 import { publicRecordUrls } from '@/modules/unified-inbox/lib/record-urls'
+import { visibleLinks } from '@/modules/unified-inbox/lib/related-threads'
+import { resolveThreadRef } from '@/modules/unified-inbox/lib/thread-url'
 import { addressesForPerson, buildContextQuery } from '@/modules/unified-inbox/lib/identity'
 import { identityKey, isOwnSender, preferContactName, resolveOwnDomains } from '@/modules/unified-inbox/lib/people'
 import { PersonView } from './inbox/PersonView'
@@ -94,7 +98,7 @@ import { OrganisationCard, EMPTY_ORGANISATION } from './inbox/OrganisationCard'
 import { ContactImport } from './inbox/ContactImport'
 import { joinCategories, splitName } from '@/modules/unified-inbox/lib/contacts'
 import { forwardSubject, replyRecipients, replySubject } from '@/modules/unified-inbox/lib/compose'
-import { channelLabel, chooseSendingInbox, effectiveInboxParam, formatWhen, inboxHref, isSearching, landingInboxParam, NEW_CONTACT, parseInboxParams, PER_PAGE, shownCount, sortByChannelOrder, splitInboxes } from '@/modules/unified-inbox/lib/list'
+import { channelLabel, chooseSendingInbox, effectiveInboxParam, formatFull, formatWhen, inboxHref, isSearching, landingInboxParam, NEW_CONTACT, parseInboxParams, PER_PAGE, shownCount, sortByChannelOrder, splitInboxes, starredDraftInboxes } from '@/modules/unified-inbox/lib/list'
 import { answersByEmail, replyDestination, replyStyleFor } from '@/modules/unified-inbox/lib/channel-reply'
 import { pushProviderRead } from '@/modules/unified-inbox/lib/provider-read'
 import { providerForKey, visibleProviderChannels } from '@/modules/unified-inbox/lib/provider-registry'
@@ -115,6 +119,7 @@ import { MailViewBeacon } from './inbox/MailViewBeacon'
 import { MentionListView } from './inbox/MentionListView'
 import { DraftListView } from './inbox/DraftListView'
 import { DraftReadView } from './inbox/DraftReadView'
+import { DraftNotes, type DraftNoteView } from './inbox/DraftNotes'
 import { SentListView } from './inbox/SentListView'
 import { ThreadPane, type ThreadMessageView } from './inbox/ThreadPane'
 import { spamOwnerFor, threadIsSpamFor } from '@/modules/unified-inbox/lib/spam'
@@ -180,6 +185,7 @@ export async function UnifiedInboxPanel({
     allChannels,
     ownInboxId,
     railOrder,
+    starredFolders,
     staffRows,
     hubRolePermissions,
     draftTallies,
@@ -219,6 +225,9 @@ export async function UnifiedInboxPanel({
     // The order this person keeps the top of their own rail in. Theirs alone,
     // and saved without anybody's permission - see app/api/rail-order.
     railOrderFor(user.id),
+    // And the folders under colleagues' names they have starred - see
+    // app/api/rail-stars.
+    starredFoldersFor(user.id),
     prisma.user.findMany({
       where: { suspendedAt: null },
       select: {
@@ -355,7 +364,11 @@ export async function UnifiedInboxPanel({
   )
   const wantedInbox = effectiveInboxParam(searchParams.inbox, landing)
   const chosen = wantedInbox ? { ...searchParams, inbox: wantedInbox } : searchParams
-  const params = parseInboxParams(chosen)
+  // The conversation the address names, as an id. Addresses now carry its
+  // subject and the moment it began rather than the id itself (threadUrlKey);
+  // older links carry the bare id, which comes back as it is.
+  const parsed = parseInboxParams(chosen)
+  const params = { ...parsed, threadId: await resolveThreadRef(parsed.threadId, timezone) }
 
   // Whether the queue - the open conversations nobody has picked up - is a
   // question worth asking of this list at all.
@@ -380,7 +393,7 @@ export async function UnifiedInboxPanel({
   // whichever tab the host happens to render first.
   const carried: Record<string, string> = { tab: 'unified-inbox' }
   for (const key of [
-    'inbox', 'status', 'unread', 'assignee', 'q', 'sort', 'page', 'id', 'person',
+    'inbox', 'status', 'unread', 'assignee', 'q', 'sort', 'page', 'thread', 'id', 'person',
     // The search dialog's narrower cuts, so a search survives opening one of
     // the conversations it found and coming back to the list.
     'from', 'to', 'subject', 'att', 'after', 'before',
@@ -1129,10 +1142,16 @@ export async function UnifiedInboxPanel({
       const focusDraft = focusing && focusing.threadId === thread.id && folderInbox
         ? {
             id: focusing.id,
-            // The same rule as the reading view: only a draft on the author's
-            // OWN address, and only for somebody who may send from it.
-            sendAs: focusing.inboxId === folderInbox.id && sendableIds.includes(folderInbox.id)
-              ? { inboxId: folderInbox.id, ownerName: folderOwnerName ?? folderInbox.name }
+            // The same rule as the reading view: only for somebody who may send
+            // from the address the draft goes out on - see canSendDraftForOwner.
+            sendAs: focusing.inboxId && sendableIds.includes(focusing.inboxId)
+              ? {
+                  inboxId: folderInbox.id,
+                  ownerName: folderOwnerName ?? folderInbox.name,
+                  fromName: focusing.inboxId === folderInbox.id
+                    ? null
+                    : allInboxes.find((i) => i.id === focusing.inboxId)?.name ?? null,
+                }
               : null,
           }
         : null
@@ -1517,7 +1536,10 @@ export async function UnifiedInboxPanel({
         // their name on it. Nobody else's: what somebody was asked and whether
         // they have got to it is between them and whoever asked them.
         mentionForThread(user.id, thread.id),
-        linksForThread(thread.id),
+        // Another conversation attached here is only drawn for a reader who
+        // could open it: its subject is its first line, and naming one from an
+        // address somebody is not on is the same leak as opening it.
+        linksForThread(thread.id).then((all) => visibleLinks(user, thread.id, all)),
         canEditLinks ? attachableKinds(user) : Promise.resolve([]),
         canEditLinks && thread.inboxId ? modulesForInbox(thread.inboxId) : Promise.resolve([]),
         // Only asked for when there is somebody who could act on the answer.
@@ -1717,10 +1739,11 @@ export async function UnifiedInboxPanel({
             mode: other.mode,
             to: other.to,
             answersTo: other.answersTo ?? null,
-            // Plain words, the way the read-only view beside a Drafts folder
-            // shows them. Never the markup: it is somebody's unfinished writing,
-            // shown to be read rather than to be sent.
+            // Plain words, for whether there is anything written at all. What
+            // is drawn is the email it would become, in the message frame from
+            // the draft's own route - see lib/draft-preview.ts.
             body: draftBodyText(other).trim(),
+            hasProducts: other.products.length > 0,
             attachmentCount: other.attachments.length,
             updatedAt: other.updatedAt.toISOString(),
             sendAt: other.sendAt ? other.sendAt.toISOString() : null,
@@ -1753,7 +1776,13 @@ export async function UnifiedInboxPanel({
             links,
             publicUrls,
             canEditLinks,
-            linkKinds: kindOptions,
+            // Another conversation can be attached on any site, whatever
+            // record-keeping modules it has - it is this module's own record.
+            // Last on the list, so the picker still opens on the kind the
+            // inbox is used for.
+            linkKinds: canEditLinks
+              ? [...kindOptions, { id: 'thread' as const, label: 'Conversation' }]
+              : kindOptions,
             defaultLinkKind: defaultLinkKind(kindOptions, senderModules),
           }}
         />
@@ -1790,6 +1819,7 @@ export async function UnifiedInboxPanel({
     // already drawn with it opened out - see `focusDraft`. Only a new message,
     // with no conversation to sit in, gets a page of its own here.
     const readingInbox = reading?.inboxId ? allInboxes.find((i) => i.id === reading.inboxId) ?? null : null
+    const readingNotes = reading && !reading.threadId ? await draftNoteViews(reading.id, timezone) : []
     draftReadPane = reading?.threadId ? null : reading ? (
       <DraftReadView
         base={base}
@@ -1804,11 +1834,13 @@ export async function UnifiedInboxPanel({
         // as them, so a coverer let in to read and no more gets the read-only
         // sentence they always got.
         //
-        // And only a draft on their OWN address. "Send it for Sam" posts Sam's
-        // words as Sam, which the route allows on Sam's address and nowhere
-        // else; a reply Sam began on a shared mailbox is one this reader can
-        // simply write themselves, from the conversation.
-        canSend={reading.inboxId === folderInbox.id && sendableIds.includes(folderInbox.id)}
+        // Asked of the address the draft goes OUT on, which is usually the
+        // owner's own but need not be: a quote request Sam began from
+        // purchasing@ leaves as purchasing@, so it is whether this reader may
+        // send as purchasing@ that counts (canSendDraftForOwner).
+        canSend={!!reading.inboxId && sendableIds.includes(reading.inboxId)}
+        fromName={reading.inboxId && reading.inboxId !== folderInbox.id ? readingInbox?.name ?? null : null}
+        notes={readingNotes}
         now={new Date()}
         timezone={timezone}
       />
@@ -1923,6 +1955,9 @@ export async function UnifiedInboxPanel({
     // a check afterwards, so a colleague's id typed into the address bar finds
     // nothing at all rather than something to be refused.
     const editing = params.draftId ? await getDraft(params.draftId, user.id) : null
+    // What colleagues said about it while it sat in the Drafts folder - shown,
+    // and answerable, only once there is something to show.
+    const editingNotes = editing ? await draftNoteViews(editing.id, timezone) : []
     if (sendable.length > 0) {
       composePane = (
         <ComposeView
@@ -1931,6 +1966,9 @@ export async function UnifiedInboxPanel({
           inboxes={sendable.map((i) => ({ id: i.id, name: i.name, address: i.address }))}
           defaultInboxId={chooseSendingInbox(sendableIds, editing?.inboxId ?? params.inboxId)}
           draft={editing ? forComposer(editing) : null}
+          notes={editing && editingNotes.length > 0
+            ? <DraftNotes draftId={editing.id} folderInboxId={null} notes={editingNotes} authorName={null} />
+            : null}
           canAddProducts={await canAddProductsFor(user)}
           draftProducts={editing && editing.products.length > 0
             ? (await resolveProducts(editing.products)).map((p) => p.choice)
@@ -2089,6 +2127,7 @@ export async function UnifiedInboxPanel({
       me={{ id: user.id, name: staffById[user.id] ?? 'You' }}
       askedCount={askedCount}
       railOrder={railOrder}
+      starredFolders={starredFolders}
       showUnrouted={canManage}
       unroutedCount={counts[''] ?? 0}
       /* Only where there is something in it. An empty Drafts folder is a row
@@ -2183,6 +2222,61 @@ export async function UnifiedInboxPanel({
     )
   }
 
+  // The messages in any colleague's Drafts or Scheduled folder this person has
+  // starred, listed at the head of All - which is what starring one of those
+  // two asks for (see migrations/083_starred_folders.sql). Everything else in a
+  // colleague's address is in All already, since All is every address this
+  // reader may open; a draft is the one thing that never was, because a draft
+  // is not a conversation yet.
+  //
+  // Found the way the folder itself finds them - the owner's writing, held to
+  // the mailboxes this reader may open - and only on an address this reader can
+  // still see, that belongs to somebody other than them. Not while searching:
+  // a search is a question about conversations, and an answer with somebody's
+  // unrelated drafts stacked on top of it is not the answer.
+  const starredHere = starredDraftInboxes(starredFolders)
+  const starredGroups = currentTab === null && !isSearching(params)
+    ? (await Promise.all([
+        ...starredHere.drafts.map((inboxId) => ({ inboxId, scheduled: false })),
+        ...starredHere.scheduled.map((inboxId) => ({ inboxId, scheduled: true })),
+      ].map(async ({ inboxId, scheduled: isScheduled }) => {
+        const inbox = inboxes.find((i) => i.id === inboxId)
+        const owner = inbox?.kind === 'individual' ? inbox.ownerUserId : null
+        if (!inbox || !owner || owner === user.id) return null
+        const found = isScheduled
+          ? await listScheduledDrafts(owner, visibleIds)
+          : await listDrafts(owner, visibleIds)
+        return found.length > 0
+          ? { inboxId, scheduled: isScheduled, ownerName: staffById[owner] ?? inbox.name, drafts: found }
+          : null
+      }))).filter((group): group is NonNullable<typeof group> => group !== null)
+    : []
+  const starredStrip = starredGroups.length > 0 ? (
+    <section className="uin-starred-drafts" aria-label="From folders you have starred">
+      {starredGroups.map((group) => (
+        <div key={`${group.scheduled ? 'scheduled' : 'drafts'}:${group.inboxId}`}>
+          <h3 className="uin-starred-drafts-title">
+            {group.ownerName}&apos;s {group.scheduled ? 'Scheduled' : 'Drafts'}
+          </h3>
+          <DraftListView
+            base={base}
+            // Opened in the folder it came from, where the reading view, the
+            // notes and the send-it-for-them button all live.
+            params={{ ...carried, inbox: `${group.scheduled ? 'scheduled' : 'drafts'}:${group.inboxId}` }}
+            drafts={group.drafts}
+            scheduled={group.scheduled}
+            ownerName={group.ownerName}
+            inboxNames={Object.fromEntries(allInboxes.map((i) => [i.id, i.name]))}
+            openThreadId={null}
+            openDraftId={null}
+            now={new Date()}
+            timezone={timezone}
+          />
+        </div>
+      ))}
+    </section>
+  ) : null
+
   // The list itself, whichever of the four it is. Built here rather than inline
   // so the column below reads as head-then-list rather than as a hundred lines
   // of conditional with a wrapper somewhere in the middle of it.
@@ -2266,6 +2360,8 @@ export async function UnifiedInboxPanel({
       timezone={timezone}
     />
   ) : (
+    <>
+    {starredStrip}
     <ThreadListView
       base={base}
       params={carried}
@@ -2294,6 +2390,7 @@ export async function UnifiedInboxPanel({
       now={new Date()}
       timezone={timezone}
     />
+    </>
   )
 
   // Everything that is not a conversation but takes a conversation's place: a
@@ -2549,6 +2646,19 @@ export async function UnifiedInboxPanel({
 
 /** "1 conversation", "12 conversations". Here rather than inline because the
  *  head of the list column says it about four different things. */
+/** A draft's notes, written out for the browser: a Date does not survive the
+ *  trip to a client component, and the site's own clock is known only here. */
+async function draftNoteViews(draftId: string, timezone: string): Promise<DraftNoteView[]> {
+  const now = new Date()
+  return (await listDraftNotes(draftId)).map((note) => ({
+    id: note.id,
+    authorName: note.authorName ?? 'A former colleague',
+    when: formatWhen(note.createdAt, now, timezone),
+    whenFull: formatFull(note.createdAt, timezone),
+    text: note.text,
+  }))
+}
+
 function plural(n: number, one: string, many: string): string {
   return n === 1 ? `1 ${one}` : `${n.toLocaleString('en-GB')} ${many}`
 }

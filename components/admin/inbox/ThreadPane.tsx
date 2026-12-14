@@ -4,7 +4,7 @@ import type { AttachmentRow, ThreadDetail, ThreadEventRow, ThreadMessageRow } fr
 import type { DraftForComposer } from '@/modules/unified-inbox/lib/drafts'
 import type { ProductChoice } from '@/modules/unified-inbox/lib/products/types'
 import type { ReplyStyle } from '@/modules/unified-inbox/lib/channel-reply'
-import { channelLabel, formatFull, formatStamp, formatWhen, inboxHref, splitQuotedText } from '@/modules/unified-inbox/lib/list'
+import { channelLabel, formatFull, formatStamp, formatWhen, inboxHref, splitQuotedText, threadUrlKey } from '@/modules/unified-inbox/lib/list'
 import { draftHref, draftToLine } from '@/modules/unified-inbox/lib/drafts'
 import {
   attributionLine, forwardHeaderRows, forwardSubject as forwardSubjectOf, replySubject as replySubjectOf,
@@ -36,6 +36,8 @@ import { ScrollToMessage } from './ScrollToMessage'
 import { SendDraftForColleague } from './SendDraftForColleague'
 import { MentionActions } from './MentionActions'
 import { DeliveryHistory } from './DeliveryHistory'
+import { RelatedThreadBar } from './RelatedThreadBar'
+import { ThreadAddress } from './ThreadAddress'
 
 // One conversation, oldest message first - the order the story happened in.
 //
@@ -195,7 +197,10 @@ type Props = {
    *  open, scrolled to, and - where this reader may send from the author's own
    *  address and it is not already set to go - with the button that sends it
    *  for them. Null on an ordinary visit. */
-  focusDraft?: { id: string; sendAs: { inboxId: string; ownerName: string } | null } | null
+  focusDraft?: {
+    id: string
+    sendAs: { inboxId: string; ownerName: string; fromName: string | null } | null
+  } | null
   /** Who this is with and what it is about, drawn under the actions. What the
    *  rest of the site knows ABOUT that person - their orders, their quotes -
    *  is a different question and stays in the panel beside the conversation. */
@@ -257,6 +262,9 @@ export type OtherDraftView = {
   /** Who a reply with nobody typed in will reach, when it is known. */
   answersTo: string | null
   body: string
+  /** Whether anything out of the catalogue is quoted in it - a draft can be
+   *  nothing but a product card, and that is still something to show. */
+  hasProducts: boolean
   attachmentCount: number
   updatedAt: string
   sendAt: string | null
@@ -783,8 +791,18 @@ export function ThreadPane({
                 {draftToLine(other)}
                 {other.attachmentCount > 0 && ` - ${other.attachmentCount === 1 ? 'one file' : `${other.attachmentCount} files`} attached`}
               </p>
-              {other.body
-                ? <MessageText text={other.body} />
+              {/* Drawn as the email it would become, in the same sealed frame
+                  as every message, so a quoted product is the card the
+                  customer would get rather than a run-together line. */}
+              {other.body || other.hasProducts
+                ? (
+                  <MessageBody
+                    messageId={`draft-${other.id}`}
+                    hasRemoteImages={false}
+                    ownSender
+                    bodySrc={`/api/m/unified-inbox/drafts/${encodeURIComponent(other.id)}/body?thread=${encodeURIComponent(thread.id)}`}
+                  />
+                )
                 : <p className="uin-others-draft-to">Nothing written yet.</p>}
               {focusDraft?.id === other.id && focusDraft.sendAs && !other.waiting ? (
                 <>
@@ -796,6 +814,7 @@ export function ThreadPane({
                     draftId={other.id}
                     inboxId={focusDraft.sendAs.inboxId}
                     ownerName={focusDraft.sendAs.ownerName}
+                    fromName={focusDraft.sendAs.fromName}
                   />
                 </>
               ) : (
@@ -997,6 +1016,11 @@ export function ThreadPane({
             conversation is about. Only once there is something to say - with
             nothing on it the arrow is up on the line above. */}
         {hasThreadContext(context) && <ThreadContext threadId={thread.id} {...context} />}
+        {/* Another conversation that is plainly about the same thing, offered
+            once with a choice to attach it or not. In the pinned header so it
+            stays in view, and only for somebody who could attach it. Keyed so
+            opening the next conversation asks afresh. */}
+        {context.canEditLinks && <RelatedThreadBar key={thread.id} threadId={thread.id} base={base} />}
       </div>
 
       <div className="uin-thread-body">
@@ -1006,6 +1030,8 @@ export function ThreadPane({
         {openOn && (
           <ScrollToMessage key={thread.id} threadId={thread.id} targetId={messageDomId(openOn)} />
         )}
+        {/* The readable address in the bar, whichever address it was opened by. */}
+        <ThreadAddress urlKey={threadUrlKey(thread, timezone)} />
         {/* A conversation with this reader's own draft or scheduled reply on it
             opens with the box out, and on the box: that is what they came
             back for. Same settling correction as above, because the messages

@@ -4,6 +4,7 @@ import {
   useCallback, useEffect, useMemo, useRef, useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -99,10 +100,13 @@ type Props = {
    *  and today's prices. The draft itself remembers only which. */
   draftProducts: ProductChoice[]
   timezone: string
+  /** Notes colleagues have left on the draft being finished, already drawn -
+   *  see DraftNotes. Shown under the title, above the words they are about. */
+  notes?: ReactNode
 }
 
 export function ComposeView({
-  base, params, inboxes, defaultInboxId, draft, canAddProducts, draftProducts, timezone,
+  base, params, inboxes, defaultInboxId, draft, canAddProducts, draftProducts, timezone, notes = null,
 }: Props) {
   const router = useRouter()
   /** "Add delivery" on a product in the writing box, and the menu it opens. */
@@ -636,6 +640,8 @@ export function ComposeView({
             {CloseIcon}
           </Link>
         </div>
+
+        {notes}
 
         <div className="uin-modal-body">
           {/* The provider rather than a plain box: the words are drawn in the

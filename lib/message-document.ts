@@ -411,3 +411,15 @@ export function messageDocumentCsp(nonce: string, origins: readonly string[] = [
     `frame-ancestors 'self'`,
   ].join('; ')
 }
+
+/** The scheme and host of a configured address, or null when there is nothing
+ *  usable there. A CSP source is an origin, so a site URL carrying a path would
+ *  otherwise be written into the policy as something no browser matches. */
+export function originOf(url: string | null): string {
+  if (!url) return ''
+  try {
+    return new URL(url).origin
+  } catch {
+    return ''
+  }
+}

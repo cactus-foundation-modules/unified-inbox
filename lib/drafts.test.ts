@@ -10,6 +10,7 @@ import {
   draftRecipientLabel,
   draftToLine,
   draftDerivedSubject,
+  draftNoteRecipients,
   draftSubjectLabel,
   isWorthSaving,
   splitAddresses,
@@ -214,7 +215,7 @@ describe('draftHref', () => {
 
   it('sends a reply back to its conversation, with Drafts still the open tab', () => {
     const href = draftHref(base, params, { id: 'dft_1', threadId: 'thr_9' })
-    expect(href).toContain('id=thr_9')
+    expect(href).toContain('thread=thr_9')
     expect(href).toContain('inbox=drafts')
     expect(href).not.toContain('compose=1')
     expect(href).not.toContain('draft=')
@@ -283,8 +284,15 @@ describe('canSendDraftForOwner', () => {
     expect(canSendDraftForOwner(samsDraft, sams, false)).toBe(false)
   })
 
-  it('refuses a draft filed on a different address', () => {
-    expect(canSendDraftForOwner({ authorUserId: 'sam', inboxId: 'accounts' }, sams, true)).toBe(false)
+  it('sends one Sam started from a shared address, for somebody who may send as that address', () => {
+    // A request for a quote begun from purchasing@ by somebody now on leave. It
+    // leaves as purchasing@, so the question is purchasing@'s, not Sam's own.
+    expect(canSendDraftForOwner({ authorUserId: 'sam', inboxId: 'accounts' }, sams, true)).toBe(true)
+    expect(canSendDraftForOwner({ authorUserId: 'sam', inboxId: 'accounts' }, sams, false)).toBe(false)
+  })
+
+  it('refuses a draft with no address to leave from', () => {
+    expect(canSendDraftForOwner({ authorUserId: 'sam', inboxId: null }, sams, true)).toBe(false)
   })
 
   it('refuses a draft that is not the owner of that address', () => {
@@ -300,5 +308,28 @@ describe('canSendDraftForOwner', () => {
   it("refuses an individual address whose owner's account has gone", () => {
     const nobodys = { id: 'sam-inbox', kind: 'individual' as const, ownerUserId: null }
     expect(canSendDraftForOwner(samsDraft, nobodys, true)).toBe(false)
+  })
+})
+
+describe('draftNoteRecipients', () => {
+  it("rings the author's bell when a colleague writes on their draft", () => {
+    expect(draftNoteRecipients({ draftAuthorId: 'sarah', writerId: 'chris', earlierWriterIds: [] }))
+      .toEqual(['sarah'])
+    // Not everybody else who has written on it: the note is for the author.
+    expect(draftNoteRecipients({ draftAuthorId: 'sarah', writerId: 'chris', earlierWriterIds: ['marcus'] }))
+      .toEqual(['sarah'])
+  })
+
+  it("rings everybody who wrote on it when the author answers, once each and never the author", () => {
+    expect(draftNoteRecipients({
+      draftAuthorId: 'sarah',
+      writerId: 'sarah',
+      earlierWriterIds: ['chris', 'sarah', null, 'marcus', 'chris'],
+    })).toEqual(['chris', 'marcus'])
+  })
+
+  it('rings nobody for the author talking to themselves', () => {
+    expect(draftNoteRecipients({ draftAuthorId: 'sarah', writerId: 'sarah', earlierWriterIds: ['sarah'] }))
+      .toEqual([])
   })
 })

@@ -302,11 +302,12 @@ export function forComposer(draft: Draft): DraftForComposer {
 // build, and what this is back to after a spell of letting colleagues read and
 // finish each other's.
 //
-// SENDING is the one exception, and it is a narrow one: a draft sitting on
-// somebody's OWN address may be sent out, exactly as it stands, by a colleague
-// who has been let into that address with the right to send from it. Nothing is
-// read that they could not already read - an individual inbox's Drafts folder
-// is theirs to open or it is not - and nothing is changed, which is the point.
+// SENDING is the one exception, and it is a narrow one: a draft in somebody's
+// Drafts folder may be sent out, exactly as it stands, by a colleague who has
+// been let into that person's address and may send from the address the draft
+// leaves from. Nothing is read that they could not already read - an individual
+// inbox's Drafts folder is theirs to open or it is not - and nothing is
+// changed, which is the point.
 // It is the way out of the one case the privacy rule costs: an unsent quote
 // sitting finished on the address of somebody who is on leave. See
 // canSendDraftForOwner.
@@ -341,39 +342,66 @@ export function canEditDraft(
 /**
  * Whether this person may send somebody else's draft out for them, untouched.
  *
- * The one thing a coverer may DO with a colleague's half-written reply, and it
+ * The one thing a coverer may DO with a colleague's half-written message, and it
  * is deliberately not "finish it". Sending it as it stands is a decision about
  * a message that already exists, taken by somebody who can read every word of
- * it before they take it; editing it would be putting words in somebody's mouth
- * on an address that signs as them. So the button sends, and there is still no
- * writing box - which is the whole difference between this and canEditDraft.
+ * it before they take it; editing it would be putting words in somebody's mouth.
+ * So the button sends, and there is still no writing box - which is the whole
+ * difference between this and canEditDraft.
  *
  * The rule, in full:
  *
- *   It is somebody's OWN address - an individual inbox with an owner. A shared
- *   address has no owner, so there is nobody whose draft this could be sent on
- *   behalf of, and the rail offers no folder there either.
+ *   The folder is somebody's OWN address - an individual inbox with an owner -
+ *   and the reader was let into it, which the caller has settled by finding
+ *   the folder at all. That is the door: it is how they are reading the
+ *   owner's drafts in the first place.
  *
- *   The draft is the owner's, and it is filed on that address. Both halves,
- *   because either on its own is a different draft: somebody else's writing
- *   that happens to sit here, or the owner's writing that lives somewhere this
- *   reader was never let into.
+ *   The draft is the owner's. Somebody else's writing is not in this folder,
+ *   whatever address it is filed on.
  *
- *   And the reader may send FROM that address, which is `mayReplyFromInbox` -
- *   the answer canReplyToInbox already gives. Being able to read somebody's
- *   post is not being able to post as them (D16), and this is the send half of
- *   that same grant rather than a new one.
+ *   It has an address to leave from, and the reader may send FROM that address
+ *   - `mayReplyFromDraftAddress`, the answer canReplyToInbox gives for the
+ *   draft's own address. Usually that is the owner's own, but not always: a
+ *   request for a quote Sam began from purchasing@ leaves as purchasing@, and
+ *   somebody who may send as purchasing@ may send it. What they may NOT do is
+ *   send anything from an address they could not have written from themselves
+ *   (D16) - being let in to read Sam's post does not make anybody purchasing@.
  *
- * `mayReplyFromInbox` is handed in rather than worked out, so this stays a pure
- * statement of the rule with the database question answered by the caller.
+ * `mayReplyFromDraftAddress` is handed in rather than worked out, so this stays
+ * a pure statement of the rule with the database question answered by the
+ * caller.
  */
 export function canSendDraftForOwner(
   draft: { authorUserId: string; inboxId: string | null },
-  inbox: { id: string; kind: InboxKind; ownerUserId: string | null },
-  mayReplyFromInbox: boolean,
+  folder: { id: string; kind: InboxKind; ownerUserId: string | null },
+  mayReplyFromDraftAddress: boolean,
 ): boolean {
-  if (!mayReplyFromInbox) return false
-  if (inbox.kind !== 'individual' || !inbox.ownerUserId) return false
-  if (draft.inboxId !== inbox.id) return false
-  return draft.authorUserId === inbox.ownerUserId
+  if (!mayReplyFromDraftAddress) return false
+  if (folder.kind !== 'individual' || !folder.ownerUserId) return false
+  if (!draft.inboxId) return false
+  return draft.authorUserId === folder.ownerUserId
+}
+
+/**
+ * Who a new note on a draft should reach, in the bell.
+ *
+ * Pure. A colleague's note reaches the draft's author, who is the person it is
+ * for. The author's own note is an answer, and reaches everybody else who has
+ * written on that draft. Never the writer themselves, and never anybody twice.
+ */
+export function draftNoteRecipients(input: {
+  draftAuthorId: string
+  writerId: string
+  earlierWriterIds: Array<string | null>
+}): string[] {
+  const out: string[] = []
+  const add = (id: string | null) => {
+    if (id && id !== input.writerId && !out.includes(id)) out.push(id)
+  }
+  if (input.writerId !== input.draftAuthorId) {
+    add(input.draftAuthorId)
+  } else {
+    for (const id of input.earlierWriterIds) add(id)
+  }
+  return out
 }

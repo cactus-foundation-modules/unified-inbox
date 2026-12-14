@@ -202,6 +202,22 @@ export const SendDraftForBody = z.object({
   inboxId: z.string().min(1),
 })
 
+/** Starring, or unstarring, one folder under a colleague's name. The key's
+ *  shape is checked again by parseStarredFolder on the server. */
+export const FolderStarBody = z.object({
+  key: z.string().min(3).max(80),
+  starred: z.boolean(),
+})
+
+/** A note left on a draft (lib/draft-notes.ts). `inboxId` is the Drafts folder
+ *  it was read from - the author's own address - and is only needed when the
+ *  writer is not the draft's author: whose draft it is comes from that folder,
+ *  exactly as it does for sending one out for them. */
+export const DraftNoteBody = z.object({
+  text: z.string().trim().min(1).max(5000),
+  inboxId: z.string().min(1).optional(),
+})
+
 /** What the reading screen posts when somebody works through a conversation.
  *  Every field is optional and any combination is legal, because "mark it done
  *  and hand it to Marcus" is one press of one button. */

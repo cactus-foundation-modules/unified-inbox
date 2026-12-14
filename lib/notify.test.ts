@@ -168,8 +168,8 @@ describe('where a nudge points', () => {
   })
 
   it('opens a conversation in the address it landed in', () => {
-    expect(threadHrefFor('/hq/inbox', 't 1', 'inbox-2')).toBe('/hq/inbox?tab=unified-inbox&inbox=inbox-2&id=t+1')
-    expect(threadHrefFor('/hq/inbox', 't1', null)).toBe('/hq/inbox?tab=unified-inbox&id=t1')
+    expect(threadHrefFor('/hq/inbox', 't 1', 'inbox-2')).toBe('/hq/inbox?tab=unified-inbox&inbox=inbox-2&thread=t+1')
+    expect(threadHrefFor('/hq/inbox', 't1', null)).toBe('/hq/inbox?tab=unified-inbox&thread=t1')
     expect(listHrefFor('/hq/inbox')).toBe('/hq/inbox?tab=unified-inbox')
   })
 })

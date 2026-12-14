@@ -229,7 +229,7 @@ function RuleActivity({ ruleId, inboxBase, refreshKey }: { ruleId: string; inbox
           </span>
           <span className="field-hint" style={{ whiteSpace: 'nowrap' }}>{run.undone ? 'Put back' : whenAgo(run.createdAt)}</span>
           {run.threadId && (
-            <a className="btn btn-ghost btn-sm" href={`${inboxBase}?tab=unified-inbox&id=${encodeURIComponent(run.threadId)}`}>Open</a>
+            <a className="btn btn-ghost btn-sm" href={`${inboxBase}?tab=unified-inbox&thread=${encodeURIComponent(run.threadId)}`}>Open</a>
           )}
           {run.mergeIds.length > 0 && !run.undone && (
             <button type="button" className="btn btn-ghost btn-sm" disabled={undoing === run.id} onClick={() => void undo(run)}>

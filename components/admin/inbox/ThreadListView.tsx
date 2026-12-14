@@ -15,6 +15,7 @@ import {
   MAX_SHOWN,
   participantLabel,
   PER_PAGE,
+  threadUrlKey,
 } from '@/modules/unified-inbox/lib/list'
 import {
   mergeContactKey, mergeContacts, pickWinner, widenedAccessWarning,
@@ -309,8 +310,12 @@ export function ThreadListView({
     anchorRef.current = rows.findIndex((r) => r.id === top)
     dropSelection()
     setOpening({ id: top, from: openThreadId })
-    router.push(inboxHref(base, params, { id: top, message: rows.find((r) => r.id === top)?.matchedMessageId ?? null }))
-  }, [base, clearPicked, dropSelection, openThreadId, params, picked, router, rows])
+    const row = rows.find((r) => r.id === top)
+    router.push(inboxHref(base, params, {
+      id: row ? threadUrlKey(row, timezone) : top,
+      message: row?.matchedMessageId ?? null,
+    }))
+  }, [base, clearPicked, dropSelection, openThreadId, params, picked, router, rows, timezone])
 
   /** Back to the list with nothing open on it. */
   const closePane = useCallback(
@@ -1146,7 +1151,7 @@ export function ThreadListView({
             >
               <Link
                 className={`uin-row${row.unread ? ' uin-row-unread' : ''}`}
-                href={inboxHref(base, params, { id: row.id, message: row.matchedMessageId ?? null })}
+                href={inboxHref(base, params, { id: threadUrlKey(row, timezone), message: row.matchedMessageId ?? null })}
                 aria-current={open ? 'true' : undefined}
                 data-opening={openingId === row.id ? 'true' : undefined}
                 onClick={(e) => onRowClick(e, row.id, index)}

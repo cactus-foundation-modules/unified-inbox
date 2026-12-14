@@ -2,7 +2,7 @@ import Link from 'next/link'
 import type { ContextSection } from '@/modules/unified-inbox/lib/adapters'
 import type { OutboundLogRow, ThreadListRow, PersonEventRow, MergeRow } from '@/modules/unified-inbox/lib/db'
 import type { ContactCategory, Person, PersonAddress, PersonIdentity, RecordLink } from '@/modules/unified-inbox/lib/types'
-import { channelLabel, formatFull, formatWhen, inboxHref, participantLabel } from '@/modules/unified-inbox/lib/list'
+import { channelLabel, formatFull, formatWhen, inboxHref, participantLabel, threadUrlKey } from '@/modules/unified-inbox/lib/list'
 import { addressLines } from '@/modules/unified-inbox/lib/contacts'
 import { formatInSiteTimezone } from '@/lib/config/timezone'
 import {
@@ -272,7 +272,7 @@ export function PersonView({
                             {item.row.lastDirection === 'out' ? OutboundIcon : InboundIcon}
                           </span>
                           <div className="uin-ctx-main">
-                            <Link href={inboxHref(base, params, { id: item.row.id, person: null })}>
+                            <Link href={inboxHref(base, params, { id: threadUrlKey(item.row, timezone), person: null })}>
                               {item.row.subject || '(no subject)'}
                             </Link>
                             <span className="uin-tag">{channelLabel(item.row.channel)}</span>

@@ -20,6 +20,7 @@ const RECORD_TYPE_LABELS: Record<string, string> = {
   quote: 'Quote',
   product: 'Product',
   variation: 'Variation',
+  thread: 'Conversation',
 }
 
 export function recordLabel(link: RecordLink): string {
@@ -31,6 +32,13 @@ export function recordLabel(link: RecordLink): string {
  *  page addresses does not leave every conversation on the site pointing at a
  *  page that has moved. */
 export function recordHref(link: RecordLink): string | null {
+  // Another conversation, attached as context (lib/related-threads.ts). Opened
+  // on its own rather than in an address, so the screen settles which address
+  // to show it in - the reader may be able to open it through a different one
+  // from the person who attached it.
+  if (link.moduleName === 'unified-inbox' && link.recordType === 'thread') {
+    return `inbox?tab=unified-inbox&thread=${encodeURIComponent(link.recordId)}`
+  }
   if (link.moduleName === 'shop' && link.recordType === 'order') return `m/shop/orders/${link.recordId}`
   if (link.moduleName === 'purchase-orders' && link.recordType === 'purchase-order') {
     return `m/purchase-orders/orders/${link.recordId}`

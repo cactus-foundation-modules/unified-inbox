@@ -670,6 +670,38 @@
 /* The group's own display rule would otherwise beat the hidden attribute. */
 .uin-rail-sub[hidden] { display: none; }
 .uin-rail-sub .uin-rail-item { font-size: 0.78125rem; }
+/* A folder under a colleague's name that can be starred (migrations/083): the
+   star sits beside the link, out of the way until the pointer is on the row,
+   and stays out once pressed so it says the folder is kept. Shut, the group
+   still shows its starred folders, so a hidden row has to stay hidden. */
+.uin-rail-sub > li[hidden] { display: none; }
+.uin-rail-starrable { display: flex; align-items: center; min-width: 0; }
+.uin-rail-starrable > .uin-rail-item { flex: 1 1 auto; min-width: 0; }
+.uin-rail-star {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius, 0.375rem);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+.uin-rail-star svg { display: block; width: 13px; height: 13px; }
+.uin-rail-starrable:hover .uin-rail-star,
+.uin-rail-star:focus-visible,
+.uin-rail-star[data-starred] { opacity: 1; }
+.uin-rail-star:hover { color: var(--color-text); background: var(--color-surface); }
+/* The warning ink, which is the one amber this design system has, and which
+   clears 3:1 against the rail in both modes. */
+.uin-rail-star[data-starred] { color: var(--color-warning); }
+@media (hover: none) {
+  .uin-rail-star { opacity: 1; }
+}
 
 /* Rearranging the addresses, the colleagues' inboxes and the channels. Nothing
    is said about it until somebody takes hold of a row: the rail is a list of
@@ -1734,6 +1766,92 @@
   gap: 0.5rem 0.75rem;
   font-size: 0.8125rem;
 }
+/* Drafts out of colleagues' starred folders, at the head of All. Headed by
+   whose they are, the way the rail names the folder, and ruled off from the
+   conversations underneath so the two lists do not read as one. */
+.uin-starred-drafts { border-bottom: 1px solid var(--color-border); padding-bottom: 0.25rem; }
+.uin-starred-drafts-title {
+  margin: 0;
+  padding: 0.6rem 0.75rem 0.25rem;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+
+/* Notes on a draft (DraftNotes.tsx): what colleagues said about an unsent
+   message, drawn the way a note on a conversation is - the dotted warning rule
+   and tint of .uin-msg-note - so a note reads as a note wherever it sits. On
+   the writing screen it is a strip under the title with its own scroll, so a
+   long exchange never pushes the message itself off the bottom. */
+.uin-draft-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-border);
+}
+.uin-modal-card .uin-draft-notes {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-top: 0;
+  border-bottom: 1px solid var(--color-border);
+  max-height: 14rem;
+  overflow-y: auto;
+  flex: 0 0 auto;
+}
+.uin-draft-notes-title {
+  margin: 0;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+.uin-draft-notes-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.4rem; }
+.uin-draft-note {
+  padding: 0.45rem 0.65rem;
+  border-left: 3px dotted var(--color-warning);
+  background: var(--color-warning-bg);
+  border-radius: 0 var(--radius, 0.375rem) var(--radius, 0.375rem) 0;
+}
+.uin-draft-note-who { margin: 0; font-size: 0.75rem; font-weight: 600; color: var(--color-text); }
+.uin-draft-note-who span { font-weight: 400; color: var(--color-text-secondary); }
+.uin-draft-note-text {
+  margin: 0.15rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.uin-draft-notes-empty { margin: 0; font-size: 0.8125rem; color: var(--color-text-secondary); }
+.uin-draft-notes-form { display: grid; gap: 0.4rem; }
+.uin-draft-notes-box {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius, 0.375rem);
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 0.45rem 0.625rem;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+.uin-draft-notes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  font-size: 0.8125rem;
+}
+/* The darker end of the destructive ramp, as the send-for-them refusal uses:
+   --color-danger measures under AA at this size. */
+.uin-draft-notes-error { color: var(--color-destructive-hover); }
 /* Nothing open. Said in the middle of the pane rather than at the top of it:
    it is the state of the whole half, not a note about the first inch of it. */
 .uin-nothing {
@@ -2028,6 +2146,46 @@
   color: var(--color-text);
   text-decoration-color: currentColor;
 }
+
+/* ---- a conversation that looks related ----------------------------------- */
+/* The one thing in the pinned header the site says unasked, so it is set apart
+   from the plain lines above it - a tinted strip in the accent's quietest
+   shade - without shouting: it is a suggestion, not a warning. Text on it is
+   the ordinary text colour, which keeps AA on the tint in both themes. The
+   buttons wrap under the words on a narrow pane rather than squeezing them. */
+.uin-related {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--color-primary-border);
+  border-radius: 0.5rem;
+  background: var(--color-primary-subtle);
+  color: var(--color-text);
+  font-size: 0.8rem;
+}
+.uin-related-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.35rem;
+}
+.uin-related-lead { font-weight: 600; }
+.uin-related-text a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.uin-related-detail {
+  flex-basis: 100%;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+.uin-related-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 /* Where the conversation came from is not a link and must not look like one:
    nobody put it there and there is nothing to open. */
 .uin-ctxbar-source { text-decoration: none; }

@@ -3,6 +3,7 @@ import { getSessionFromCookie } from '@/lib/auth/session'
 import { hasPermission } from '@/lib/permissions/check'
 import { errorResponse } from '@/lib/utils'
 import { canReplyToInbox, threadAccessKind } from '@/modules/unified-inbox/lib/access'
+import { carryDraftNotes } from '@/modules/unified-inbox/lib/draft-notes'
 import { defaultInboxIdFor, discardDraftAfterSend, getThread, standDownScheduledDraft } from '@/modules/unified-inbox/lib/db'
 import { applyFollowUpAfterSend } from '@/modules/unified-inbox/lib/follow-up'
 import { sendMessage } from '@/modules/unified-inbox/lib/send'
@@ -127,6 +128,9 @@ export async function POST(request: Request) {
       attachments: body.attachments,
     })
     if (!result.ok) return errorResponse(result.reason, 400)
+    // Notes colleagues left on the draft, onto the conversation, before the
+    // draft goes and takes them with it - see lib/draft-notes.ts.
+    await carryDraftNotes(body.draftId, user.id, thread.id)
     const discarded = await discardDraftAfterSend(body.draftId, user.id)
     // A draft written with a chase on it is chased whoever sends it, and by
     // hand as much as on the clock - pressing Send an hour early is still
@@ -176,6 +180,11 @@ export async function POST(request: Request) {
   // A refusal is a 400 with a sentence, never a 500 with a stack trace. The
   // person reading it is deciding what to do next.
   if (!result.ok) return errorResponse(result.reason, 400)
+
+  // Notes colleagues left on the draft, onto the conversation it went out on,
+  // before the draft goes and takes them with it. Not on a second press of the
+  // same Send: that one sent nothing.
+  if (!result.alreadySent) await carryDraftNotes(body.draftId, user.id, result.threadId)
 
   // The draft it was written in, now that the message has genuinely gone. A
   // draft that outlives its own send is the reply somebody sends again next

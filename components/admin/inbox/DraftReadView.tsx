@@ -3,7 +3,8 @@ import type { Draft } from '@/modules/unified-inbox/lib/types'
 import { formatFull, formatWhen, inboxHref } from '@/modules/unified-inbox/lib/list'
 import { draftBodyText, draftSubjectLabel } from '@/modules/unified-inbox/lib/drafts'
 import { scheduleLabel } from '@/modules/unified-inbox/lib/scheduled'
-import { MessageText } from './MessageText'
+import { MessageBody } from './MessageBody'
+import { DraftNotes, type DraftNoteView } from './DraftNotes'
 import { SendDraftForColleague } from './SendDraftForColleague'
 import { PaperclipIcon } from './icons'
 
@@ -23,14 +24,15 @@ import { PaperclipIcon } from './icons'
 //
 // The button is drawn only when the server would actually let it through. An
 // offer that ends in "you do not have permission" is worse than no offer, so
-// `canSend` is the answer canReplyToInbox already gave the panel, and the route
-// asks the same question again for itself.
+// `canSend` is the answer canReplyToInbox already gave the panel for the address
+// the draft goes out on, and the route asks the same question again for itself.
 //
-// The body goes in as TEXT. A draft written in the rich box is markup, and this
-// is the one screen that shows somebody else's markup without it having been
-// through the reply box that cleaned it on the way in - so it is flattened to
-// words by draftBodyText and handed to the same plain-text renderer an ordinary
-// message with no markup uses. Nothing here is ever set as HTML.
+// The body is drawn the way the email would be, in the same sealed frame every
+// message is shown in (MessageBody, E16), loaded from the draft's own route -
+// which builds it the way the send does, products rendered in their slots and
+// the typed half sanitised (lib/draft-preview.ts). Flattened to words, a quoted
+// desk used to read as one run-together line of name, option and price. Nothing
+// here is ever set as HTML on this page.
 
 type Props = {
   base: string
@@ -46,17 +48,23 @@ type Props = {
    *  question - whose draft, which address - are answered against the address
    *  the panel resolved rather than against anything on the draft row (E17). */
   inboxId: string
-  /** Whether this reader may send from the address it is filed on, which is the
-   *  whole of whether they may send it out for its author. Settled by the panel
-   *  from the addresses this person may SEND from, and asked again by the route
-   *  before anything leaves. */
+  /** Whether this reader may send from the address it goes out on, which is
+   *  the whole of whether they may send it out for its author. Settled by the
+   *  panel from the addresses this person may SEND from, and asked again by the
+   *  route before anything leaves. */
   canSend: boolean
+  /** The address it goes out on, when that is not the owner's own - for the
+   *  question the Send button asks. */
+  fromName?: string | null
+  /** What colleagues have already said about it, written out by the server.
+   *  Anybody reading it may add one - see lib/draft-notes.ts. */
+  notes: DraftNoteView[]
   now: Date
   timezone: string
 }
 
 export function DraftReadView({
-  base, params, draft, ownerName, inboxName, inboxId, canSend, now, timezone,
+  base, params, draft, ownerName, inboxName, inboxId, canSend, fromName = null, notes, now, timezone,
 }: Props) {
   const body = draftBodyText(draft).trim()
   // When it is set to go out, or why the last attempt was refused. Worth saying
@@ -121,9 +129,19 @@ export function DraftReadView({
       </div>
 
       <div className="uin-draft-read-body">
-        {body
-          ? <MessageText text={body} />
+        {body || draft.products.length > 0
+          ? (
+            <MessageBody
+              messageId={`draft-${draft.id}`}
+              hasRemoteImages={false}
+              ownSender
+              bodySrc={`/api/m/unified-inbox/drafts/${encodeURIComponent(draft.id)}/body?inbox=${encodeURIComponent(inboxId)}`}
+            />
+          )
           : <p className="uin-draft-read-nothing">Nothing written yet - only the details above.</p>}
+        {/* Under the words rather than in the foot: a note is about what is
+            written, and the foot is about what may be done with it. */}
+        <DraftNotes draftId={draft.id} folderInboxId={inboxId} notes={notes} authorName={ownerName} />
       </div>
 
       {/* At the foot rather than the head: somebody came here to read the words
@@ -142,6 +160,7 @@ export function DraftReadView({
                 draftId={draft.id}
                 inboxId={inboxId}
                 ownerName={ownerName}
+                fromName={fromName}
               />
             </div>
           </>
@@ -152,8 +171,8 @@ export function DraftReadView({
           </p>
         ) : (
           <p className="uin-draft-read-note">
-            This is {ownerName}&apos;s writing, so it is here to read only. Only they can finish it
-            or send it.
+            This is {ownerName}&apos;s writing, so only they can finish it or send it. You can leave
+            them a note about it above.
           </p>
         )}
       </div>

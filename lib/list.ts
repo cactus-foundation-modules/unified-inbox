@@ -10,7 +10,7 @@
 // not drawn.
 // ---------------------------------------------------------------------------
 
-import { calendarDateIn, formatInSiteTimezone, wallClockDaysAhead } from '@/lib/config/timezone'
+import { calendarDateIn, formatInSiteTimezone, normaliseTimezone, wallClockDaysAhead } from '@/lib/config/timezone'
 
 export const PER_PAGE = 25
 
@@ -324,7 +324,11 @@ export function parseInboxParams(sp: Record<string, string> = {}): InboxParams {
     after: calendarDate(sp.after),
     before: calendarDate(sp.before),
     page: Math.max(1, parseInt(sp.page ?? '1', 10) || 1),
-    threadId: sp.id ? sp.id : null,
+    // `thread` is the address as written now - the subject and when it began,
+    // see threadUrlKey - and `id` the bare id every older link carries. Either
+    // way this is only what the address SAYS: the panel turns it into the
+    // conversation's id (resolveThreadRef) before anything asks the database.
+    threadId: sp.thread || sp.id || null,
     messageId: sp.message ? sp.message : null,
     composing: parseComposeKind(sp.compose) !== null,
     composeKind: parseComposeKind(sp.compose) ?? 'email',
@@ -343,12 +347,21 @@ export function inboxHref(
   changes: Record<string, string | null>,
 ): string {
   const params = new URLSearchParams()
+  // The open conversation is written `thread=` - its subject and when it began,
+  // see threadUrlKey - and older links say `id=`. Callers still name it `id`
+  // in what they change, whichever they have in hand: the readable key from a
+  // row, or a bare id where that is all there is. Both are folded into the one
+  // `thread` slot here, so a link built from an address that said `id=` never
+  // ends up carrying the conversation twice.
+  const open = current.thread || current.id || null
+  const merged: Record<string, string | null> = { ...current, ...changes }
+  merged.thread = 'id' in changes ? changes.id ?? null : open
+  merged.id = null
   // A message belongs to the conversation it was named beside. Pointing at a
   // different conversation (or closing this one) without saying which message
   // would otherwise carry the old one along, so it is dropped unless the same
   // call sets it.
-  const merged: Record<string, string | null> = { ...current, ...changes }
-  if ('id' in changes && changes.id !== current.id && !('message' in changes)) merged.message = null
+  if ('id' in changes && changes.id !== open && !('message' in changes)) merged.message = null
   for (const [k, v] of Object.entries(merged)) {
     if (v === null || v === undefined || v === '') continue
     params.set(k, String(v))
@@ -1193,4 +1206,140 @@ export function mergeOrder(stored: string[], moved: string[]): string[] {
     placed.add(key)
   }
   return merged
+}
+
+// ---------------------------------------------------------------------------
+// A conversation's address.
+//
+// Written as its subject and the moment it began, to the millisecond -
+// `quote-request-sch-wave-screens-in-sky-to-ng17-3fw-2026-12-14-124150-540` -
+// rather than a string of hex nobody can read. The subject is for the person
+// reading the address bar; the time is what actually finds it. Campaign mail
+// starts dozens of conversations with one subject in the same second, so the
+// second is not enough, and the millisecond has been on every conversation the
+// live site holds (checked 2026-12-14: none of them share one). The subject can
+// be renamed and the address still opens, because it is the time that is
+// looked up; see resolveThreadRef.
+//
+// The time is the site's own wall clock, so it reads as the time on the screen.
+// ---------------------------------------------------------------------------
+
+/** Longest the subject part of the address is allowed to be. Enough to
+ *  recognise; an address is not where the whole subject belongs. */
+const URL_SUBJECT_MAX = 60
+
+/** A subject as lower-case words joined by hyphens, accents off, nothing
+ *  else. "Re: Sch! Wave" becomes "re-sch-wave". */
+export function subjectSlug(subject: string | null | undefined): string {
+  const words = (subject ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  if (!words) return 'conversation'
+  if (words.length <= URL_SUBJECT_MAX) return words
+  // Cut at a word, not through one.
+  const cut = words.slice(0, URL_SUBJECT_MAX)
+  const lastBreak = cut.lastIndexOf('-')
+  return (lastBreak > 20 ? cut.slice(0, lastBreak) : cut).replace(/-+$/, '')
+}
+
+/** The wall-clock parts of an instant in a timezone, two digits each. */
+function wallClockParts(at: Date, timezone: string): Record<'year' | 'month' | 'day' | 'hour' | 'minute' | 'second', string> {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: normaliseTimezone(timezone),
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(at)
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00'
+  return {
+    year: get('year'), month: get('month'), day: get('day'),
+    hour: get('hour'), minute: get('minute'), second: get('second'),
+  }
+}
+
+/** The time half of a conversation's address: `2026-12-14-124150-540`. */
+export function threadUrlStamp(createdAt: Date | string, timezone: string): string | null {
+  const at = createdAt instanceof Date ? createdAt : new Date(createdAt)
+  if (Number.isNaN(at.getTime())) return null
+  const p = wallClockParts(at, timezone)
+  // Milliseconds are the same in every timezone - no zone is offset by less
+  // than a minute - so they come straight off the instant.
+  const ms = String(at.getUTCMilliseconds()).padStart(3, '0')
+  return `${p.year}-${p.month}-${p.day}-${p.hour}${p.minute}${p.second}-${ms}`
+}
+
+/**
+ * The whole of a conversation's address: subject, then when it began. Falls
+ * back to the bare id for a conversation with no start time on it, which
+ * still opens - an address that does not open is worse than an ugly one.
+ */
+export function threadUrlKey(
+  thread: { id: string; subject: string | null; createdAt: Date | string | null },
+  timezone: string,
+): string {
+  const stamp = thread.createdAt ? threadUrlStamp(thread.createdAt, timezone) : null
+  return stamp ? `${subjectSlug(thread.subject)}-${stamp}` : thread.id
+}
+
+/** What an address written by threadUrlKey says, or null for anything else -
+ *  a bare id from an older link, say. */
+export function parseThreadUrlKey(ref: string): {
+  slug: string
+  /** YYYY-MM-DD, on the site's wall clock. */
+  date: string
+  hour: number
+  minute: number
+  second: number
+  ms: number
+} | null {
+  const match = /^(?:(.*)-)?(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})-(\d{3})$/.exec(ref.trim())
+  if (!match) return null
+  const [, slug = '', y, mo, d, h, mi, se, ms] = match
+  const hour = Number(h), minute = Number(mi), second = Number(se)
+  if (hour > 23 || minute > 59 || second > 59 || Number(mo) < 1 || Number(mo) > 12 || Number(d) < 1 || Number(d) > 31) {
+    return null
+  }
+  return { slug, date: `${y}-${mo}-${d}`, hour, minute, second, ms: Number(ms) }
+}
+
+// ---------------------------------------------------------------------------
+// Starred folders: a colleague's folder kept showing on the rail without
+// opening their row, and - for Drafts and Scheduled - its messages listed at the
+// head of All. See migrations/083_starred_folders.sql.
+// ---------------------------------------------------------------------------
+
+/** The folders under a colleague's name that can be starred - every one the
+ *  rail hangs under somebody's row. */
+export const STARRABLE_FOLDERS = ['drafts', 'scheduled', 'sent', 'mentions', 'spam', 'bin'] as const
+export type StarrableFolder = typeof STARRABLE_FOLDERS[number]
+
+/** How many one person may star. A handful of places, not a second rail. */
+export const MAX_STARRED_FOLDERS = 40
+
+/** What a starred key names - `drafts:<inbox id>` - or null for anything that
+ *  is not one. Pure, and the one place the shape is read. */
+export function parseStarredFolder(key: string): { folder: StarrableFolder; inboxId: string } | null {
+  const at = key.indexOf(':')
+  if (at <= 0) return null
+  const folder = key.slice(0, at)
+  const inboxId = key.slice(at + 1)
+  if (!(STARRABLE_FOLDERS as readonly string[]).includes(folder)) return null
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(inboxId)) return null
+  return { folder: folder as StarrableFolder, inboxId }
+}
+
+/** The addresses whose Drafts and whose Scheduled folder are starred, which is
+ *  what decides whose half-written messages are listed at the head of All. */
+export function starredDraftInboxes(keys: readonly string[]): { drafts: string[]; scheduled: string[] } {
+  const drafts: string[] = []
+  const scheduled: string[] = []
+  for (const key of keys) {
+    const parsed = parseStarredFolder(key)
+    if (parsed?.folder === 'drafts' && !drafts.includes(parsed.inboxId)) drafts.push(parsed.inboxId)
+    if (parsed?.folder === 'scheduled' && !scheduled.includes(parsed.inboxId)) scheduled.push(parsed.inboxId)
+  }
+  return { drafts, scheduled }
 }

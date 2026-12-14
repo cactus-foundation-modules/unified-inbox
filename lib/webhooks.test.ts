@@ -38,12 +38,12 @@ function hook(over: Partial<Webhook> = {}): Webhook {
 describe('conversationUrl', () => {
   it('opens the conversation on the admin path the site is set to', () => {
     expect(conversationUrl('https://site.example/', 'hq', 't1', 'i1'))
-      .toBe('https://site.example/hq/inbox?tab=unified-inbox&inbox=i1&id=t1')
+      .toBe('https://site.example/hq/inbox?tab=unified-inbox&inbox=i1&thread=t1')
   })
 
   it('uses the default admin path when none is set, and omits an unrouted inbox', () => {
     expect(conversationUrl('https://site.example', null, 't1', null))
-      .toBe('https://site.example/cactus-admin/inbox?tab=unified-inbox&id=t1')
+      .toBe('https://site.example/cactus-admin/inbox?tab=unified-inbox&thread=t1')
   })
 
   it('is null when the site address is not known', () => {

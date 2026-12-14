@@ -1,6 +1,7 @@
 import { BRANDING_DEFAULTS } from '@/lib/config/branding'
 import { getAdminPathCached } from '@/lib/config/site'
 import { hasPermission } from '@/lib/permissions/check'
+import { getSiteTimezone } from '@/lib/config/timezone.server'
 import type { SessionUser } from '@/lib/auth/session'
 import { visibleInboxIds } from './access'
 import { countThreads, listInboxes, listThreads, type ThreadListFilters } from './db'
@@ -13,6 +14,7 @@ import {
   type Arrival,
   type ArrivalsReply,
 } from './notify'
+import { threadUrlKey } from './list'
 
 // ---------------------------------------------------------------------------
 // "What has landed for this person?" - the one question both roads a nudge
@@ -57,7 +59,7 @@ export async function arrivalsFor(
   // inboxes sections of the rail, which draw on this same list. Mail that
   // landed in no address at all, and the channels another module owns, stay
   // out: neither is anybody's post.
-  const allInboxes = await listInboxes()
+  const [allInboxes, timezone] = await Promise.all([listInboxes(), getSiteTimezone()])
   const visibleIds = await visibleInboxIds(user, allInboxes.map((i) => i.id))
   if (visibleIds.length === 0) return none
   const names = new Map(allInboxes.map((inbox) => [inbox.id, inbox.name]))
@@ -99,7 +101,7 @@ export async function arrivalsFor(
       from: row.participantName ?? row.participantAddress,
       at: (row.lastMessageAt ?? now).toISOString(),
       inbox: inboxId ? names.get(inboxId) ?? null : null,
-      href: threadHrefFor(links.base, row.id, inboxId),
+      href: threadHrefFor(links.base, threadUrlKey(row, timezone), inboxId),
     }
   })
 

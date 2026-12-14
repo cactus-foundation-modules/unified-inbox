@@ -31,9 +31,14 @@ type Props = {
   inboxId: string
   /** Whose writing it is, for the question. */
   ownerName: string
+  /** The address it leaves from when that is not the owner's own - a quote
+   *  request begun from purchasing@ goes out as purchasing@, and the question
+   *  should say so rather than promise it will be signed as the owner. Null
+   *  when it is the owner's own address. */
+  fromName?: string | null
 }
 
-export function SendDraftForColleague({ draftId, inboxId, ownerName }: Props) {
+export function SendDraftForColleague({ draftId, inboxId, ownerName, fromName = null }: Props) {
   const router = useRouter()
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -85,7 +90,9 @@ export function SendDraftForColleague({ draftId, inboxId, ownerName }: Props) {
       <ConfirmDialog
         open={asking}
         title={`Send this for ${ownerName}?`}
-        body={`It goes out exactly as it is written, from ${ownerName}'s address and signed as them. There is no getting it back, and they are not here to check it.`}
+        body={fromName
+          ? `It goes out exactly as ${ownerName} wrote it, from ${fromName}. There is no getting it back, and they are not here to check it.`
+          : `It goes out exactly as it is written, from ${ownerName}'s address and signed as them. There is no getting it back, and they are not here to check it.`}
         confirmLabel="Send it"
         busy={busy}
         onCancel={() => { if (!busy) setAsking(false) }}

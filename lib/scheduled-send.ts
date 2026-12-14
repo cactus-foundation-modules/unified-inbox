@@ -9,6 +9,7 @@ import {
   releaseStaleScheduledClaims,
   threadSleep,
 } from './db'
+import { carryDraftNotes } from './draft-notes'
 import { canUserOpenThread, canUserReplyToInbox, userCanReply } from './access'
 import { draftSendingInboxId, postDraft } from './draft-send'
 import { draftBodyText } from './drafts'
@@ -114,6 +115,9 @@ export async function runDueScheduledSends(options?: {
       // the message has gone, and a conversation that stays in Open rather than
       // being put to sleep is a smaller loss than a message reported as unsent.
       await applyFollowUpAfterSend(draft, outcome.threadId, new Date(), was)
+      // Notes colleagues left on it, onto the conversation it went out on -
+      // before the draft goes, which takes them with it.
+      await carryDraftNotes(draft.id, draft.authorUserId, outcome.threadId)
       // The message has gone, so the draft it was written in goes with it -
       // exactly as it does when somebody presses Send themselves.
       await deleteDraft(draft.id, draft.authorUserId)

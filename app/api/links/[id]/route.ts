@@ -5,6 +5,7 @@ import { errorResponse } from '@/lib/utils'
 import { canOpenThread } from '@/modules/unified-inbox/lib/access'
 import { deleteLink, getLink, getThreadDetail, recordEvent } from '@/modules/unified-inbox/lib/db'
 import { rememberRemovedAutoLink } from '@/modules/unified-inbox/lib/message-handlers-db'
+import { isThreadLink, reverseThreadLinkId } from '@/modules/unified-inbox/lib/related-threads'
 
 // Removing a link, which is the half of automatic linking that makes the other
 // half acceptable. Every automatic link says it was automatic and comes off in
@@ -46,5 +47,24 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   }
 
   await deleteLink(id)
+
+  // A link between two conversations was put on both of them at once (see
+  // linkThread in threads/[id]/links), so it comes off both at once. Only where
+  // this person may open the other one too: somebody who has since lost sight
+  // of it takes it off their side and leaves the other side to whoever can.
+  if (link.threadId && isThreadLink(link)) {
+    const reverseId = await reverseThreadLinkId(link.threadId, link.recordId)
+    const reverse = reverseId ? await getLink(reverseId) : null
+    const other = reverse?.threadId ? await getThreadDetail(reverse.threadId) : null
+    if (reverse && other && await canOpenThread(user, other)) {
+      await recordEvent(other.id, user.id, 'unlinked', {
+        moduleName: reverse.moduleName,
+        recordType: reverse.recordType,
+        label: reverse.label,
+      })
+      await deleteLink(reverse.id)
+    }
+  }
+
   return NextResponse.json({ ok: true })
 }

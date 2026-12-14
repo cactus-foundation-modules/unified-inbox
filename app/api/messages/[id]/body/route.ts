@@ -6,7 +6,7 @@ import { hasPermission } from '@/lib/permissions/check'
 import { errorResponse } from '@/lib/utils'
 import { canOpenThread } from '@/modules/unified-inbox/lib/access'
 import { getMessageHtml } from '@/modules/unified-inbox/lib/db'
-import { buildMessageDocument, messageDocumentCsp } from '@/modules/unified-inbox/lib/message-document'
+import { buildMessageDocument, messageDocumentCsp, originOf } from '@/modules/unified-inbox/lib/message-document'
 import { restoreRemoteImages } from '@/modules/unified-inbox/lib/remote-images'
 import { publicOrigin } from '@/lib/security/public-origin'
 
@@ -65,16 +65,4 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       'Cache-Control': 'private, no-store',
     },
   })
-}
-
-/** The scheme and host of a configured address, or null when there is nothing
- *  usable there. A CSP source is an origin, so a site URL carrying a path would
- *  otherwise be written into the policy as something no browser matches. */
-function originOf(url: string | null): string {
-  if (!url) return ''
-  try {
-    return new URL(url).origin
-  } catch {
-    return ''
-  }
 }

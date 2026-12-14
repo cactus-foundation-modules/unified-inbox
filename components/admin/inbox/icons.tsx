@@ -150,3 +150,7 @@ export const MergeIcon = <svg {...ICON}><path d="M6 4v4.5c0 2 1.6 3.5 3.5 3.5H18
  *  a green speech bubble in one row and a plain stroke in the next reads as two
  *  different kinds of thing. */
 export const SmartphoneIcon = <svg {...ICON}><rect x="7" y="3" width="10" height="18" rx="2" /><path d="M10.5 6.2h3" /><path d="M11 18h2" /></svg>
+// A folder kept on the rail (see NavRail, starred folders): the outline while it
+// is not, the same shape filled once it is.
+export const StarIcon = <svg {...ICON}><path d="M12 3.8l2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z" /></svg>
+export const StarFilledIcon = <svg {...ICON} fill="currentColor"><path d="M12 3.8l2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z" /></svg>

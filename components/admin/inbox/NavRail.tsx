@@ -11,7 +11,7 @@ import {
 import {
   AlarmIcon, AssignedIcon, AtIcon, BinIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon,
   FileIcon, FolderIcon, FormIcon, InboxIcon, MailIcon, MegaphoneIcon, MenuIcon, PeopleIcon,
-  PhoneIcon, SendIcon, SmartphoneIcon, SmsIcon, SpamIcon,
+  PhoneIcon, SendIcon, SmartphoneIcon, SmsIcon, SpamIcon, StarFilledIcon, StarIcon,
 } from './icons'
 import { useSelection } from './Selection'
 import { currentThreadDrag, endThreadDrag, isThreadDrag, movedMessage, wouldMove } from './thread-drag'
@@ -146,6 +146,9 @@ type Props = {
   /** The order this person keeps the top of the rail in, by entry key. Empty
    *  when they have never rearranged it, which leaves it as it comes. */
   railOrder: string[]
+  /** The folders under colleagues' names this person has starred, by the
+   *  rail's own key (`drafts:<inbox id>`). See migrations/083_starred_folders.sql. */
+  starredFolders: string[]
   /** How many people are in the address book, beside Contacts. */
   contactCount: number
   /** Whether this person may write campaigns. Its own grant: somebody who may
@@ -316,6 +319,9 @@ type RailItem = {
   /** Said inside the link rather than hung on it: a link takes its name from
    *  what is in it, so this reaches the keyboard everywhere. */
   hint?: string
+  /** A folder under a colleague's name that can be starred, and whether it is.
+   *  A starred one shows under their row whether the row is open or not. */
+  star?: { starred: boolean; label: string; onToggle: () => void }
   /** The mailbox a conversation dropped on this row is moved into. Only on rows
    *  that ARE a mailbox - never on a folder under one, a channel or a view. */
   dropInboxId?: string
@@ -351,10 +357,10 @@ function useDropTarget(item: RailItem) {
   }
 }
 
-function Entry({ item }: { item: RailItem }) {
+function Entry({ item, hidden = false }: { item: RailItem; hidden?: boolean }) {
   const dropTarget = useDropTarget(item)
   return (
-    <li>
+    <li hidden={hidden} className={item.star ? 'uin-rail-starrable' : undefined}>
       <Link
         className="uin-rail-item"
         {...dropTarget}
@@ -375,6 +381,24 @@ function Entry({ item }: { item: RailItem }) {
         {item.hint && <span className="sr-only">. {item.hint}</span>}
         <LinkBusy />
       </Link>
+      {/* Beside the link rather than in it, for the same reason the twist
+          arrow is: a control inside a link cannot be pressed without going
+          where the link goes. */}
+      {item.star && (
+        <button
+          type="button"
+          className="uin-rail-star"
+          data-starred={item.star.starred ? '1' : undefined}
+          aria-pressed={item.star.starred}
+          title={item.star.starred ? `Unstar ${item.star.label}` : `Star ${item.star.label} to keep it showing`}
+          onClick={item.star.onToggle}
+        >
+          {item.star.starred ? StarFilledIcon : StarIcon}
+          <span className="sr-only">
+            {item.star.starred ? `Unstar ${item.star.label}` : `Star ${item.star.label} to keep it showing`}
+          </span>
+        </button>
+      )}
     </li>
   )
 }
@@ -440,12 +464,16 @@ function Branch({ id, item, opens, folders, open, onToggle }: {
           <LinkBusy />
         </Link>
       </div>
+      {/* Shut, it still shows the folders somebody has starred - which is the
+          whole of what starring one is for. */}
       <ul
         id={`uin-rail-folders-${id}`}
         className="uin-rail-list uin-rail-sub"
-        hidden={!open}
+        hidden={!open && !folders.some((folder) => folder.star?.starred)}
       >
-        {folders.map((folder) => <Entry key={folder.key} item={folder} />)}
+        {folders.map((folder) => (
+          <Entry key={folder.key} item={folder} hidden={!open && !folder.star?.starred} />
+        ))}
       </ul>
     </li>
   )
@@ -569,7 +597,7 @@ function useRailDrag(enabled: boolean, move: (fromId: string, toId: string) => v
 
 
 export function NavRail({
-  base, params, inboxes, channels, allCount, current, me, askedCount, railOrder,
+  base, params, inboxes, channels, allCount, current, me, askedCount, railOrder, starredFolders,
   showUnrouted, unroutedCount, showDrafts, draftCount, draftCounts, showScheduled, scheduledCount,
   scheduledCounts,
   spamCount, binCount, contactCount, showCampaigns, composeHref,
@@ -606,6 +634,39 @@ export function NavRail({
    *  because it means the opposite and because it expires: see toggleOpen. */
   const [shut, setShut] = useState<{ where: string | null; id: string } | null>(null)
   const [error, setError] = useState('')
+  // The starred folders, changed on the screen before the save comes back, as
+  // every arrangement on this rail is. Put back if the save is refused.
+  const [stars, setStars] = useState(starredFolders)
+  const starsKey = starredFolders.join('|')
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the server's list wins whenever it changes, e.g. a star pressed in another tab
+    setStars(starredFolders)
+  }, [starsKey, starredFolders])
+  // A plain function rather than a useCallback, like moveMine below: it closes
+  // over a list rebuilt on every render anyway.
+  const toggleStar = (key: string) => {
+    const starred = !stars.includes(key)
+    const previous = stars
+    setStars(starred ? [...stars, key] : stars.filter((k) => k !== key))
+    void fetch('/api/m/unified-inbox/rail-stars', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, starred }),
+    }).then((response) => {
+      if (!response.ok) throw new Error('refused')
+      // All lists a starred Drafts folder's messages, so it has to be asked again.
+      router.refresh()
+    }).catch(() => {
+      setStars(previous)
+      setError('That star could not be saved. Give it a moment and try again.')
+    })
+  }
+  /** The star on one folder under a colleague's name. */
+  const starFor = (key: string, label: string): RailItem['star'] => ({
+    starred: stars.includes(key),
+    label,
+    onToggle: () => toggleStar(key),
+  })
   // Which mailbox a dragged conversation is hovering over, for the highlight.
   const [dropOver, setDropOver] = useState<string | null>(null)
   const offerUndo = useOfferUndo()
@@ -1221,6 +1282,7 @@ export function NavRail({
     icon: SendIcon,
     name: 'Sent',
     title: `Everything that has left ${inbox.address}, whoever sent it`,
+    star: starFor(`sent:${inbox.id}`, `${inbox.ownerName ?? inbox.name}'s Sent`),
   })
 
   const foldersFor = (inbox: TabInbox): RailItem[] => [
@@ -1233,7 +1295,11 @@ export function NavRail({
     // eighteen rows of nothing between the reader and the folders that matter.
     // The one being looked at stays, or emptying it would pull the row out from
     // under whoever is standing on it. (Yours has always worked this way.)
-    ...(inbox.ownerUserId && ((draftCounts[inbox.id] ?? 0) > 0 || current === `drafts:${inbox.id}`) ? [{
+    // A starred one stays whatever is in it: starring it was asking for it to
+    // be there all the time.
+    ...(inbox.ownerUserId && (
+      (draftCounts[inbox.id] ?? 0) > 0 || current === `drafts:${inbox.id}` || stars.includes(`drafts:${inbox.id}`)
+    ) ? [{
       key: `${inbox.id}:drafts`,
       href: link(`drafts:${inbox.id}`),
       active: current === `drafts:${inbox.id}`,
@@ -1241,8 +1307,11 @@ export function NavRail({
       name: 'Drafts',
       title: `Messages ${inbox.ownerName ?? 'they'} have started and not sent, from their own address or a shared one`,
       count: <Count value={draftCounts[inbox.id] ?? 0} word="saved" quiet />,
+      star: starFor(`drafts:${inbox.id}`, `${inbox.ownerName ?? inbox.name}'s Drafts`),
     }] : []),
-    ...(inbox.ownerUserId && ((scheduledCounts[inbox.id] ?? 0) > 0 || current === `scheduled:${inbox.id}`) ? [{
+    ...(inbox.ownerUserId && (
+      (scheduledCounts[inbox.id] ?? 0) > 0 || current === `scheduled:${inbox.id}` || stars.includes(`scheduled:${inbox.id}`)
+    ) ? [{
       key: `${inbox.id}:scheduled`,
       href: link(`scheduled:${inbox.id}`),
       active: current === `scheduled:${inbox.id}`,
@@ -1250,6 +1319,7 @@ export function NavRail({
       name: 'Scheduled',
       title: `Messages ${inbox.ownerName ?? 'they'} have set to go out on their own, from their own address or a shared one`,
       count: <Count value={scheduledCounts[inbox.id] ?? 0} word="waiting" quiet />,
+      star: starFor(`scheduled:${inbox.id}`, `${inbox.ownerName ?? inbox.name}'s Scheduled`),
     }] : []),
     sentFolderFor(inbox),
     ...(inbox.ownerUserId ? [{
@@ -1259,6 +1329,7 @@ export function NavRail({
       icon: AtIcon,
       name: 'Mentioned',
       title: `Conversations here that ${inbox.ownerName ?? 'they'} have been tagged in`,
+      star: starFor(`mentions:${inbox.id}`, `${inbox.ownerName ?? inbox.name}'s Mentioned`),
     }] : []),
     // Their bin, and it is here because of where the junk goes rather than as a
     // convenience. Somebody covering this colleague's post is working it on
@@ -1277,6 +1348,7 @@ export function NavRail({
       icon: SpamIcon,
       name: 'Spam',
       title: `What has been marked as junk out of ${inbox.ownerName ?? 'their'} post`,
+      star: starFor(`spam:${inbox.id}`, `${inbox.ownerName ?? inbox.name}'s Spam`),
     }] : []),
     // And their bin, which is here for the same reason their spam folder is,
     // only more so. A conversation deleted out of this colleague's address
@@ -1296,6 +1368,7 @@ export function NavRail({
       icon: BinIcon,
       name: 'Bin',
       title: `What has been deleted out of ${inbox.ownerName ?? 'their'} post`,
+      star: starFor(`bin:${inbox.id}`, `${inbox.ownerName ?? inbox.name}'s Bin`),
     }] : []),
   ]
 

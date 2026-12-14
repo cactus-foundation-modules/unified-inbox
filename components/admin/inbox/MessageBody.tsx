@@ -73,9 +73,17 @@ type Props = {
    *  against the left edge. The full-screen view asks for this; the thread
    *  keeps every message on the same left edge as the header above it. */
   centred?: boolean
+  /** Where the frame loads from, when it is not a message: a colleague's draft
+   *  is drawn the same way from its own route (app/api/drafts/[id]/body), so
+   *  a quoted product shows as the card the customer would get. Same frame,
+   *  same sandbox, same height reporting - only the address differs. The
+   *  picture, quoted and centring options do not apply to it. */
+  bodySrc?: string
 }
 
-export function MessageBody({ messageId, hasRemoteImages, ownSender, showQuoted = false, centred = false }: Props) {
+export function MessageBody({
+  messageId, hasRemoteImages, ownSender, showQuoted = false, centred = false, bodySrc,
+}: Props) {
   const frame = useRef<HTMLIFrameElement | null>(null)
   const [height, setHeight] = useState(OPENING_HEIGHT)
   const [showImages, setShowImages] = useState(ownSender)
@@ -160,7 +168,8 @@ export function MessageBody({ messageId, hasRemoteImages, ownSender, showQuoted 
   }, [messageId, ownSender])
 
   const query = [showImages ? 'images=1' : '', showQuoted ? 'quoted=1' : '', centred ? 'centre=1' : ''].filter(Boolean).join('&')
-  const src = `/api/m/unified-inbox/messages/${encodeURIComponent(messageId)}/body${query ? `?${query}` : ''}`
+  const src = bodySrc
+    ?? `/api/m/unified-inbox/messages/${encodeURIComponent(messageId)}/body${query ? `?${query}` : ''}`
 
   const failed = failedSrc === src
 

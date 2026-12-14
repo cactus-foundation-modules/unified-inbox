@@ -246,11 +246,15 @@ export function listHrefFor(base: string): string {
 }
 
 /** One conversation, opened in the address it landed in - or on its own, when
- *  the reader may not see that address, in which case the screen picks. */
-export function threadHrefFor(base: string, threadId: string, inboxId: string | null): string {
+ *  the reader may not see that address, in which case the screen picks.
+ *
+ *  `threadRef` is its readable address where the caller has the subject and
+ *  start time to hand (threadUrlKey in ./list.ts), or its bare id where it has
+ *  not - the inbox opens either, and tidies the second into the first. */
+export function threadHrefFor(base: string, threadRef: string, inboxId: string | null): string {
   const params = new URLSearchParams({ tab: 'unified-inbox' })
   if (inboxId) params.set('inbox', inboxId)
-  params.set('id', threadId)
+  params.set('thread', threadRef)
   return `${base}?${params.toString()}`
 }
 

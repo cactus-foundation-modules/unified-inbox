@@ -3,10 +3,10 @@ import { getSessionFromCookie } from '@/lib/auth/session'
 import { hasPermission } from '@/lib/permissions/check'
 import { errorResponse } from '@/lib/utils'
 import { canOpenThread, canReplyToInbox, threadAccessKind } from '@/modules/unified-inbox/lib/access'
+import { findColleagueDraft } from '@/modules/unified-inbox/lib/colleague-drafts'
+import { carryDraftNotes } from '@/modules/unified-inbox/lib/draft-notes'
 import {
   deleteDraft,
-  getDraftInInbox,
-  getInboxAudience,
   getThread,
   standDownScheduledDraft,
   threadSleep,
@@ -29,20 +29,24 @@ import { SendDraftForBody } from '@/modules/unified-inbox/lib/validation'
 // the address of somebody who is on leave, which used to wait for them. The
 // person pressing the button is already reading every word of it.
 //
-// WHO MAY. Three questions, all answered here because this is where the session
-// is, and answered against the address the screen was looking at rather than
-// against anything worked out from the draft:
+// WHO MAY. Four questions, all answered here because this is where the session
+// is. The request names the FOLDER - the owner's own address, which is how the
+// screen came to be showing their drafts - and whose draft it is comes from
+// that, never from the request:
 //
-//   1. May they send from that address at all - canReplyToInbox, which is the
-//      same grant the send route checks and is separate from reading (D16).
-//   2. Is this the shape the folder is for - canSendDraftForOwner: somebody's
-//      OWN address, holding their OWN draft. Not a shared address, and not
-//      somebody else's writing that happens to be filed there.
-//   3. And, once it is fetched, whatever the conversation itself asks - a
+//   1. May they open that folder at all - canViewInbox on the owner's address.
+//      Being let into somebody's post is the door to their Drafts folder.
+//   2. Is it the owner's draft, filed somewhere this reader may also open - the
+//      same two halves the folder listed it by.
+//   3. May they send FROM the address the draft leaves on - canReplyToInbox,
+//      the grant the send route checks, separate from reading (D16). Usually
+//      the owner's own address; a quote request begun from purchasing@ asks
+//      purchasing@'s question instead. canSendDraftForOwner is the rule.
+//   4. And, once it is fetched, whatever the conversation itself asks - a
 //      channel wants that module's permission, exactly as answering one does.
 //
-// A request naming a draft that is not the owner's, or not on that address,
-// finds nothing at all rather than being told which of the two it got wrong.
+// A request naming a draft that is not the owner's, or not filed anywhere this
+// reader may open, finds nothing at all rather than being told which.
 //
 // The 60 second ceiling is the send route's, and for the same reason: the bytes
 // of the attachments are fetched out of storage before anything leaves.
@@ -59,20 +63,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   const { inboxId } = parsed.data
 
-  const mayReply = await canReplyToInbox(user, inboxId)
-  if (!mayReply) {
-    return errorResponse('You do not have permission to send from that address.', 403)
-  }
-  const inbox = await getInboxAudience(inboxId)
-  if (!inbox) return errorResponse('That address is not here any more.', 404)
-
   const { id } = await params
-  // Whose it is comes from the ADDRESS rather than from the request: the folder
+  // Whose it is comes from the FOLDER rather than from the request: the folder
   // under somebody's name holds the owner's drafts, and letting a caller name
   // the author would be letting them ask about anybody's.
-  const owner = inbox.ownerUserId
-  const draft = owner ? await getDraftInInbox(id, owner, inboxId) : null
-  if (!draft || !canSendDraftForOwner(draft, inbox, mayReply)) {
+  const found = await findColleagueDraft(user, inboxId, id)
+  if (!found) return errorResponse('That draft is not here any more.', 404)
+  const { draft, folder } = found
+
+  const mayReply = await canReplyToInbox(user, draft.inboxId)
+  if (!mayReply) {
+    return errorResponse('You do not have permission to send from the address it goes out on.', 403)
+  }
+  if (!canSendDraftForOwner(draft, folder, mayReply)) {
     return errorResponse('That draft is not here any more.', 404)
   }
 
@@ -122,6 +125,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   })
   if (!result.ok) return errorResponse(result.reason, 400)
 
+  // Anything colleagues wrote on the draft, onto the conversation it went out
+  // on as internal notes - before the draft goes, which takes them with it.
+  await carryDraftNotes(draft.id, draft.authorUserId, result.threadId)
   // The message has gone, so the draft goes with it - by its AUTHOR, which is
   // the only name the row answers to.
   await deleteDraft(draft.id, draft.authorUserId)

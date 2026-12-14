@@ -24,10 +24,15 @@ import {
   shownCount,
   parseComposeKind,
   parseInboxParams,
+  parseStarredFolder,
+  parseThreadUrlKey,
   participantLabel,
   quotedHtmlIndex,
   snoozeOptions,
   splitQuotedText,
+  starredDraftInboxes,
+  subjectSlug,
+  threadUrlKey,
 } from './list'
 
 describe('parseInboxParams', () => {
@@ -298,10 +303,10 @@ describe('inboxHref', () => {
 
   it('drops the message when it moves to a different conversation, unless told which', () => {
     const current = { tab: 'unified-inbox', id: 'a', message: 'm1' }
-    expect(inboxHref('/hq/inbox', current, { id: 'b' })).toBe('/hq/inbox?tab=unified-inbox&id=b')
+    expect(inboxHref('/hq/inbox', current, { id: 'b' })).toBe('/hq/inbox?tab=unified-inbox&thread=b')
     expect(inboxHref('/hq/inbox', current, { id: null })).toBe('/hq/inbox?tab=unified-inbox')
     expect(inboxHref('/hq/inbox', current, { id: 'b', message: 'm9' }))
-      .toBe('/hq/inbox?tab=unified-inbox&id=b&message=m9')
+      .toBe('/hq/inbox?tab=unified-inbox&message=m9&thread=b')
     // Same conversation, something else changed: the message stays put.
     expect(inboxHref('/hq/inbox', current, { page: '2' })).toContain('message=m1')
   })
@@ -672,7 +677,8 @@ describe('the search dialog', () => {
     // Where the reader was standing, and what they had open, stay put: leaving
     // a search is not leaving the inbox.
     expect(params.get('inbox')).toBe('inbox-1')
-    expect(params.get('id')).toBe('thread-1')
+    expect(params.get('thread')).toBe('thread-1')
+    expect(params.get('id')).toBeNull()
     expect(params.get('tab')).toBe('unified-inbox')
   })
 
@@ -853,5 +859,83 @@ describe('landingInboxParam', () => {
 
   it('ignores an address in the saved order that is no longer yours', () => {
     expect(landingInboxParam(['inbox-chris'], ['inbox-gone', 'inbox-chris', 'all'], none)).toBe('inbox-chris')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A conversation's address: its subject and when it began, not its id.
+// ---------------------------------------------------------------------------
+
+describe('threadUrlKey', () => {
+  const thread = {
+    id: '696b1e20-8749-4777-b28c-42d2173faac4',
+    subject: 'Quote request: Sch! Wave screens in Sky to NG17 3FW',
+    createdAt: new Date('2026-12-14T12:41:50.540Z'),
+  }
+
+  it('writes the subject and the start time to the millisecond', () => {
+    expect(threadUrlKey(thread, 'Europe/London'))
+      .toBe('quote-request-sch-wave-screens-in-sky-to-ng17-3fw-2026-12-14-124150-540')
+  })
+
+  it('writes the time on the site\'s own clock, summer time included', () => {
+    const summer = { ...thread, createdAt: new Date('2026-07-01T08:05:09.007Z') }
+    expect(threadUrlKey(summer, 'Europe/London')).toMatch(/-2026-07-01-090509-007$/)
+    expect(threadUrlKey(summer, 'UTC')).toMatch(/-2026-07-01-080509-007$/)
+  })
+
+  it('takes the accents and punctuation out, and cuts a long subject at a word', () => {
+    expect(subjectSlug('Café chairs — urgent!!')).toBe('cafe-chairs-urgent')
+    expect(subjectSlug('')).toBe('conversation')
+    expect(subjectSlug(null)).toBe('conversation')
+    const long = subjectSlug('A very long subject line about the boardroom table and twelve matching chairs for the new office')
+    expect(long.length).toBeLessThanOrEqual(60)
+    expect(long.endsWith('-')).toBe(false)
+    expect('a-very-long-subject-line-about-the-boardroom-table-and-twelve-matching'.startsWith(long)).toBe(true)
+  })
+
+  it('falls back to the bare id when there is no start time', () => {
+    expect(threadUrlKey({ ...thread, createdAt: null }, 'UTC')).toBe(thread.id)
+  })
+
+  it('reads back what it wrote, and nothing else', () => {
+    expect(parseThreadUrlKey(threadUrlKey(thread, 'Europe/London'))).toEqual({
+      slug: 'quote-request-sch-wave-screens-in-sky-to-ng17-3fw',
+      date: '2026-12-14', hour: 12, minute: 41, second: 50, ms: 540,
+    })
+    // A subject made of nothing but numbers is still read the right way round.
+    expect(parseThreadUrlKey('2026-2026-12-14-124150-540')?.slug).toBe('2026')
+    expect(parseThreadUrlKey(thread.id)).toBeNull()
+    expect(parseThreadUrlKey('chairs-2026-12-14-256150-540')).toBeNull()
+  })
+
+  it('opens a conversation from either the readable address or an old id link', () => {
+    expect(parseInboxParams({ thread: 'chairs-2026-12-14-124150-540' }).threadId).toBe('chairs-2026-12-14-124150-540')
+    expect(parseInboxParams({ id: 'abc' }).threadId).toBe('abc')
+  })
+
+  it('never writes the conversation twice when the address it came from said id=', () => {
+    const href = inboxHref('/hq/inbox', { tab: 'unified-inbox', id: 'abc' }, { page: '2' })
+    const params = new URLSearchParams(href.split('?')[1])
+    expect(params.get('id')).toBeNull()
+    expect(params.get('thread')).toBe('abc')
+  })
+})
+
+describe('starred folders', () => {
+  it('reads the rail\'s own folder keys and nothing else', () => {
+    expect(parseStarredFolder('drafts:a7a4b5b1-4ac5-45e6-9f63-084a67858f79'))
+      .toEqual({ folder: 'drafts', inboxId: 'a7a4b5b1-4ac5-45e6-9f63-084a67858f79' })
+    expect(parseStarredFolder('sent:inbox_1')).toEqual({ folder: 'sent', inboxId: 'inbox_1' })
+    expect(parseStarredFolder('drafts')).toBeNull()
+    expect(parseStarredFolder('drafts:')).toBeNull()
+    expect(parseStarredFolder('contacts:abc')).toBeNull()
+    expect(parseStarredFolder('drafts:a b')).toBeNull()
+    expect(parseStarredFolder(`drafts:${'x'.repeat(65)}`)).toBeNull()
+  })
+
+  it('picks out whose Drafts and Scheduled are starred, once each', () => {
+    expect(starredDraftInboxes(['drafts:sarah', 'sent:sarah', 'scheduled:sam', 'drafts:sarah', 'bin:sam', 'nonsense']))
+      .toEqual({ drafts: ['sarah'], scheduled: ['sam'] })
   })
 })
