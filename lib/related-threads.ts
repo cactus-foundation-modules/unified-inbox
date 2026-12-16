@@ -307,7 +307,8 @@ function detailFor(row: ThreadListRow, timezone: string, shared: readonly string
 }
 
 /** The conversations somebody said are NOT related to this one, from the bar
- *  under its header, so the bar does not offer them again. Stored where taken-
+ *  under its header. Any at all and the bar offers nothing more here (see
+ *  suggestThreads). Stored where taken-
  *  off automatic links are (uin_record_link_removals), because it is the same
  *  answer: "not this one". Attaching one by hand clears it (recordLink). */
 async function ignoredThreads(threadId: string): Promise<Set<string>> {
@@ -331,8 +332,9 @@ async function ignoredThreads(threadId: string): Promise<Set<string>> {
  * the search box would find them.
  *
  * 'strong': at most one, and only a conversation so plainly about the same
- * thing (isStrongMatch) that the bar under the header offers it unasked. Not
- * one somebody has already said is unrelated.
+ * thing (isStrongMatch) that the bar under the header offers it unasked. And
+ * nothing at all once somebody has pressed Ignore on the bar here, or on the
+ * other conversation of a pair that included this one.
  *
  * Every way, this conversation, the ones merged away and the ones already
  * attached are left out, and nothing the reader could not open is offered.
@@ -350,6 +352,14 @@ export async function suggestThreads(
     getSiteTimezone(),
     mode === 'strong' ? ignoredThreads(threadId) : Promise.resolve(new Set<string>()),
   ])
+  // "Ignore" on the bar means "stop suggesting things here", not "not that
+  // one, try the next". Leaving it at the one pressed sent the bar straight
+  // back with the next-best match on the next opening, and the next-best match
+  // is usually a lookalike - purchase order 119 after purchase order 120 - so
+  // it read as the ignored suggestion coming back. One answer per pair, both
+  // ways round, so the other conversation of an ignored pair goes quiet too.
+  if (mode === 'strong' && ignored.size > 0) return []
+
   const linked = alreadyLinked(links)
   const typed = mode === 'browse' ? term.trim() : ''
 

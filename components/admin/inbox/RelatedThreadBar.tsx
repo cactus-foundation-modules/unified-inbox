@@ -21,7 +21,9 @@ import { useRouter } from 'next/navigation'
 //
 // Two answers, and both make it go away. Attaching puts the other conversation
 // on the context line (and this one on the other's). Ignoring is remembered on
-// both, so neither offers the other again - see ignoreThreadSuggestion.
+// both, and after it neither offers anything again - not the next-best match
+// either, which is usually a lookalike of the one just turned down. See
+// ignoreThreadSuggestion and suggestThreads. The picker still finds them all.
 
 type Suggestion = {
   reference: string
