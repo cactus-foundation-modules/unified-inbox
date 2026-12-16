@@ -120,6 +120,11 @@ export type SendRequest = {
   /** Link the new conversation to a record in another module (D12). */
   link?: { moduleName: string; recordType: string; recordId: string; label: string }
   authorUserId: string
+  /** Whose words these are, when that is not whoever pressed Send - a colleague
+   *  sending somebody else's draft out for them. The signature follows the
+   *  writer, not the button: Sarah's draft signs as Sarah. Absent means the
+   *  sender wrote it. */
+  writtenByUserId?: string
 }
 
 export type SendResult =
@@ -264,11 +269,15 @@ export async function sendMessage(request: SendRequest): Promise<SendResult> {
   // reply leaving marcus@ is from Marcus even when a colleague sent the draft
   // out for him. Nothing else needs asking in that case, so nothing else is.
   //
-  // Otherwise it is a shared address, and whoever pressed Send may have an
+  // Otherwise it is a shared address, and whoever wrote the message may have an
   // address of their own whose signature is theirs wherever they answer from.
-  // One extra read per send, and only a second one when they actually have one.
+  // The writer, not the sender: a colleague sending Sarah's draft out for her
+  // is not signing it in their own name. One extra read per send, and only a
+  // second one when they actually have one.
   const sendingInboxIsSomebodysOwn = await inboxIsSomebodysOwn(inbox.id)
-  const ownInboxId = sendingInboxIsSomebodysOwn ? null : await defaultInboxIdFor(request.authorUserId)
+  const ownInboxId = sendingInboxIsSomebodysOwn
+    ? null
+    : await defaultInboxIdFor(request.writtenByUserId ?? request.authorUserId)
   const ownInbox = ownInboxId && ownInboxId !== inbox.id ? await getInbox(ownInboxId) : null
 
   // The catalogue items, as they stand this minute. Read before the message row

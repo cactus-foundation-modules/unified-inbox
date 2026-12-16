@@ -46,8 +46,10 @@ export function draftSendingInboxId(
  * when the queue posts one on their behalf, and the colleague who pressed the
  * button when somebody sends one out for them. It is what the Sent folder
  * credits, and it is deliberately not the same idea as whose writing this is.
- * The signature is untouched by it either way - an address that is somebody's
- * own signs as them whoever presses Send, which is settled in lib/send.ts.
+ * The signature follows the writing, never the button: the draft's author is
+ * passed as `writtenByUserId`, so Sarah's draft sent from a shared address
+ * signs as Sarah. An address that is somebody's own still signs as them
+ * outright - both settled in lib/send.ts.
  *
  * `idempotencyKey` must be stable for one draft and distinct between the two
  * roads to the mail server, so the same press arriving twice is one email.
@@ -135,6 +137,8 @@ export async function postDraft(
     includeOriginalAttachments: draft.mode === 'forward',
     idempotencyKey: options.idempotencyKey,
     authorUserId: options.sentByUserId,
+    // The signature is the writer's, whoever presses Send.
+    writtenByUserId: draft.authorUserId,
   })
 
   // The conversation the message landed on, which for one starting a new

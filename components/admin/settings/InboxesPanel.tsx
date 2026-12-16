@@ -543,7 +543,7 @@ export function InboxesPanel({ inboxes, connections, access, defaults, users, me
               Goes below a dividing line at the foot of replies sent from this address by anybody who
               has not been given an address of their own - it signs as the department rather than as
               a person. Anybody who <em>has</em> been given one signs with theirs wherever they send
-              from, so on a team where everybody has an address of their own this is what campaigns
+              from - and a draft they wrote signs as them even when a colleague sends it - so on a team where everybody has an address of their own this is what campaigns
               sent from here use, and the fallback for anybody left without. Leave it empty and
               replies go out without one.
             </>

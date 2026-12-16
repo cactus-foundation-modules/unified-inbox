@@ -39,7 +39,7 @@ const db = vi.hoisted(() => ({
   getSettings: vi.fn(),
   // Nobody in here has an address of their own unless a test says so, which is
   // where every site starts.
-  defaultInboxIdFor: vi.fn(async (): Promise<string | null> => null),
+  defaultInboxIdFor: vi.fn(async (_userId: string): Promise<string | null> => null),
   // And the address being sent from is a shared one unless a test says so.
   inboxIsSomebodysOwn: vi.fn(async (): Promise<boolean> => false),
 }))
@@ -392,6 +392,26 @@ describe('sendMessage - the signature at the foot of it', () => {
     const html = db.insertOutboundMessage.mock.calls[0]![0].bodyHtml
     expect(html).toContain('<p>Deskwell</p>')
     expect(html).not.toContain('<p>Jo Bloggs</p>')
+  })
+
+  it('signs a colleague’s draft as the colleague who wrote it, not whoever pressed Send', async () => {
+    // Sarah wrote it, the manager sent it out for her from a shared address.
+    // Her own address's signature goes on it; the manager's never does.
+    db.defaultInboxIdFor.mockImplementation(async (userId: string) =>
+      (userId === 'user-sarah' ? 'inbox-mine' : 'inbox-manager'))
+    db.getInbox.mockImplementation(async (id: string) =>
+      (id === 'inbox-mine'
+        ? OWN
+        : id === 'inbox-manager'
+          ? { ...OWN, id: 'inbox-manager', signatureHtml: '<p>The Manager</p>' }
+          : INBOX))
+
+    await sendMessage({ ...baseRequest(), writtenByUserId: 'user-sarah' })
+
+    const html = db.insertOutboundMessage.mock.calls[0]![0].bodyHtml
+    expect(html).toContain('<p>Jo Bloggs</p>')
+    expect(html).not.toContain('<p>The Manager</p>')
+    expect(db.defaultInboxIdFor).toHaveBeenCalledWith('user-sarah')
   })
 
   it('asks nothing about the sender when the address being sent from is somebody’s own', async () => {
