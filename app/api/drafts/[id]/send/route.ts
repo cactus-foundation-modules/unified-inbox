@@ -13,6 +13,7 @@ import {
 } from '@/modules/unified-inbox/lib/db'
 import { postDraft } from '@/modules/unified-inbox/lib/draft-send'
 import { canSendDraftForOwner, draftBodyText } from '@/modules/unified-inbox/lib/drafts'
+import { onBehalfKey } from '@/modules/unified-inbox/lib/message-credit'
 import { applyFollowUpAfterSend } from '@/modules/unified-inbox/lib/follow-up'
 import { visibleChannelKeys } from '@/modules/unified-inbox/lib/provider-registry'
 import { SendDraftForBody } from '@/modules/unified-inbox/lib/validation'
@@ -115,13 +116,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const was = draft.threadId ? await threadSleep(draft.threadId) : null
 
   const result = await postDraft(draft, thread, {
-    // Credited to whoever pressed the button, because that is who sent it. What
-    // the customer sees is unchanged - an address that is somebody's own signs
-    // as them whoever presses Send - but Sent should say who actually did.
+    // Whoever pressed the button, because that is who sent it. Whose message it
+    // is gets recorded beside it (see signedAsUserId in lib/send.ts), so the
+    // conversation can name the writer and still say who sent it for them.
     sentByUserId: user.id,
     // Its own key rather than the queue's, so the two roads cannot be mistaken
     // for one another, and stable per draft so a double press is one email.
-    idempotencyKey: `on-behalf-${draft.id}`,
+    idempotencyKey: onBehalfKey(draft.id),
   })
   if (!result.ok) return errorResponse(result.reason, 400)
 

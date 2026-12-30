@@ -352,6 +352,11 @@ export async function sendMessage(request: SendRequest): Promise<SendResult> {
     hasAttachments: files.items.length > 0,
     sizeBytes: budget.totalBytes,
     authorUserId: request.authorUserId,
+    // The same answer the signature above was chosen by: an address that is
+    // somebody's own is theirs, and otherwise it is whoever wrote the words.
+    signedAsUserId: (inbox.kind === 'individual' ? inbox.ownerUserId : null)
+      ?? request.writtenByUserId
+      ?? request.authorUserId,
   })
 
   if (!created) {

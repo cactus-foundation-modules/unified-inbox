@@ -412,6 +412,25 @@ describe('sendMessage - the signature at the foot of it', () => {
     expect(html).toContain('<p>Jo Bloggs</p>')
     expect(html).not.toContain('<p>The Manager</p>')
     expect(db.defaultInboxIdFor).toHaveBeenCalledWith('user-sarah')
+    // And the row says both: whose it is, and who pressed Send.
+    expect(db.insertOutboundMessage.mock.calls[0]![0]).toMatchObject({
+      authorUserId: 'user-1',
+      signedAsUserId: 'user-sarah',
+    })
+  })
+
+  it('records an individual address as its owner’s, whoever pressed Send', async () => {
+    db.getInbox.mockResolvedValue({ ...INBOX, kind: 'individual', ownerUserId: 'user-marcus' })
+    await sendMessage(baseRequest())
+    expect(db.insertOutboundMessage.mock.calls[0]![0]).toMatchObject({
+      authorUserId: 'user-1',
+      signedAsUserId: 'user-marcus',
+    })
+  })
+
+  it('records an ordinary send as the sender’s own', async () => {
+    await sendMessage(baseRequest())
+    expect(db.insertOutboundMessage.mock.calls[0]![0].signedAsUserId).toBe('user-1')
   })
 
   it('asks nothing about the sender when the address being sent from is somebody’s own', async () => {

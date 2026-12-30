@@ -10,6 +10,7 @@ import {
   attributionLine, forwardHeaderRows, forwardSubject as forwardSubjectOf, replySubject as replySubjectOf,
 } from '@/modules/unified-inbox/lib/compose'
 import { normaliseSubject } from '@/modules/unified-inbox/lib/threading'
+import { messageCredit, repliedMessageIds } from '@/modules/unified-inbox/lib/message-credit'
 import { isSideText } from '@/modules/unified-inbox/lib/text-rules'
 import { threadContacts } from '@/modules/unified-inbox/lib/thread-contact'
 import type { QuotedPreview } from '@/modules/unified-inbox/lib/quoted-preview'
@@ -311,11 +312,13 @@ function MessageWhen({ at, now, timezone }: { at: Date | string | null; now: Dat
  * customers has a picture to put in one and a column of initials was a column
  * of decoration taking the width a narrow pane needs.
  */
-function MessageHeader({ message, sideText, staffById, outsiderLinks, now, timezone, steps, tools }: {
+function MessageHeader({ message, sideText, isReply, staffById, outsiderLinks, now, timezone, steps, tools }: {
   message: ThreadMessageView
   /** A text carried on an email conversation, which says so: without it a
    *  customer's text reads as an email with no address on it. */
   sideText: boolean
+  /** Whether it answered somebody, rather than being the first thing said. */
+  isReply: boolean
   staffById: Record<string, string>
   outsiderLinks: Record<string, string>
   now: Date
@@ -345,7 +348,7 @@ function MessageHeader({ message, sideText, staffById, outsiderLinks, now, timez
     )
   }
   if (message.direction === 'out') {
-    const author = message.authorUserId ? staffById[message.authorUserId] : null
+    const { from, onBehalf } = messageCredit(message, staffById)
     return (
       <div className="uin-msg-head">
         <div className="uin-msg-head-lines">
@@ -353,8 +356,8 @@ function MessageHeader({ message, sideText, staffById, outsiderLinks, now, timez
             <span className="sr-only">Sent by</span>
             <span className="uin-msg-who">
               {sideText
-                ? (author ? `${author} sent a text` : 'A text was sent')
-                : (author ? `${author} replied` : 'Sent from here')}
+                ? (from ? `${from} sent a text` : 'A text was sent')
+                : (from ? `${from} ${isReply ? 'replied' : 'sent this'}` : 'Sent from here')}
             </span>
             {sideText && <span className="uin-msg-dir">{PhoneIcon} Text message</span>}
             {message.fromAddress ? <AddressLine text={`<${message.fromAddress}>`} /> : null}
@@ -367,6 +370,7 @@ function MessageHeader({ message, sideText, staffById, outsiderLinks, now, timez
             addresses={sideText && message.fromPhone ? [message.fromPhone] : message.toAddresses}
             links={outsiderLinks}
           />
+          {onBehalf && <div className="uin-msg-head-line uin-msg-head-to">{onBehalf}</div>}
         </div>
         <MessageWhen at={message.sentAt} now={now} timezone={timezone} />
         {steps}
@@ -447,10 +451,12 @@ function isRecording(file: { externalUrl: string | null; contentType: string | n
     && (!!file.contentType?.startsWith('audio/') || /\.(mp3|wav|ogg|m4a)$/i.test(file.filename))
 }
 
-function Message({ message, sideText, threadSubject, staffById, outsiderLinks, now, timezone, canDelete, steps, tools }: {
+function Message({ message, sideText, isReply, threadSubject, staffById, outsiderLinks, now, timezone, canDelete, steps, tools }: {
   message: ThreadMessageView
   /** A text carried on an email conversation - see MessageHeader. */
   sideText: boolean
+  /** Whether it answered somebody - see MessageHeader. */
+  isReply: boolean
   /** What the conversation is called, so a message called something else can
    *  say so. */
   threadSubject: string | null
@@ -484,6 +490,7 @@ function Message({ message, sideText, threadSubject, staffById, outsiderLinks, n
       <MessageHeader
         message={message}
         sideText={sideText}
+        isReply={isReply}
         staffById={staffById}
         outsiderLinks={outsiderLinks}
         now={now}
@@ -750,6 +757,7 @@ export function ThreadPane({
   // lib/timeline.ts. Reversed as a whole for newest first, so a line still sits
   // between the same two messages.
   const lines = describeEvents(events, { staffById, timezone, viewerUserId })
+  const replies = repliedMessageIds(messages)
   const woven = weaveTimeline(messages, lines)
   const ordered = newestFirst ? [...woven].reverse() : woven
   // The messages in the order they are on the screen, timeline lines left out,
@@ -1163,6 +1171,7 @@ export function ThreadPane({
                 )}
                 message={message}
                 sideText={sideText}
+                isReply={replies.has(message.id)}
                 threadSubject={thread.subject}
                 staffById={staffById}
                 outsiderLinks={outsiderLinks}

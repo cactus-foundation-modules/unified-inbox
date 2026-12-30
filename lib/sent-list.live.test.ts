@@ -402,6 +402,56 @@ describe.runIf(shouldRun)('the Sent list against a real database', () => {
     expect(kept?.inboxId).toBe(chrisInbox)
   })
 
+  it('stores whose message it is beside who pressed Send, and reads both back', async () => {
+    const threadId = await lib.createThread({
+      inboxId: null, subject: 'Written by Emma', subjectNormalised: 'written by emma',
+      preview: null, lastMessageAt: new Date('2026-09-04T09:00:00Z'), lastDirection: 'out', unread: false,
+    })
+    const send = (key: string, signedAsUserId?: string) => lib.insertOutboundMessage({
+      threadId, inboxId: salesInbox, idempotencyKey: key, messageIdHeader: `${key}@deskwell.co.uk`,
+      inReplyTo: null, references: [], fromName: 'Sales', fromAddress: 'sales@deskwell.co.uk',
+      toAddresses: ['buyer@example.com'], ccAddresses: [], subject: 'Written by Emma', bodyText: 'x',
+      bodyHtml: '<p>x</p>', snippet: 'x', hasAttachments: false, sizeBytes: 1, authorUserId: chris, signedAsUserId,
+    })
+    await send('on-behalf-1', emma)
+    await send('own-1')
+    try {
+      const rows = await lib.listThreadMessages(threadId)
+      expect(rows.map((r) => [r.authorUserId, r.signedAsUserId, r.sentForColleague])).toEqual([
+        [chris, emma, true],
+        [chris, null, false],
+      ])
+    } finally {
+      await db.$executeRawUnsafe('DELETE FROM "uin_threads" WHERE "id" = $1', threadId)
+    }
+  })
+
+  it('fills in what had already gone from an individual address, and leaves a shared one alone', async () => {
+    const threadId = await lib.createThread({
+      inboxId: null, subject: 'Before', subjectNormalised: 'before',
+      preview: null, lastMessageAt: new Date('2026-09-04T09:00:00Z'), lastDirection: 'out', unread: false,
+    })
+    try {
+      for (const inboxId of [emmaInbox, salesInbox]) {
+        await db.$executeRawUnsafe(
+          `INSERT INTO "uin_messages" ("thread_id", "inbox_id", "direction", "channel", "sent_at", "author_user_id")
+           VALUES ($1, $2, 'out', 'email', now(), $3)`,
+          threadId, inboxId, chris,
+        )
+      }
+      const { splitSqlStatements } = await import('@/lib/backup/restore')
+      const sql = readFileSync(path.join(MODULE_MIGRATIONS, '084_message_signed_as.sql'), 'utf8')
+      for (const statement of splitSqlStatements(sql)) await db.$executeRawUnsafe(statement)
+      const rows = await db.$queryRawUnsafe<{ inbox_id: string; signed_as_user_id: string | null }[]>(
+        'SELECT "inbox_id", "signed_as_user_id" FROM "uin_messages" WHERE "thread_id" = $1', threadId,
+      )
+      expect(rows.find((r) => r.inbox_id === emmaInbox)?.signed_as_user_id).toBe(emma)
+      expect(rows.find((r) => r.inbox_id === salesInbox)?.signed_as_user_id).toBeNull()
+    } finally {
+      await db.$executeRawUnsafe('DELETE FROM "uin_threads" WHERE "id" = $1', threadId)
+    }
+  })
+
   it('keeps a message that was ONLY ever the delivered copy', async () => {
     // Nothing here wrote a row for it - it was written on a phone, or in
     // Outlook - so there is no twin to fold it into, and dropping it would lose

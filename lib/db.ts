@@ -18,6 +18,7 @@ import { hasInlineImages, readableHtml, rewriteInlineImages } from './html'
 import { inlineImageHref, matchInlinePart, type InlineImagePart } from './inline-images'
 import { showableRemoteImageUrls } from './remote-images'
 import { readNotes } from './message-handlers-db'
+import { isOnBehalfKey } from './message-credit'
 import { DRAFT_MODES, DRAFT_SEND_STATES, isInboxKind, isSignatureKind } from './types'
 import type {
   AttachmentFetchMode,
@@ -2148,6 +2149,9 @@ export type OutboundMessageInput = {
   /** Null for a message no person typed - a module's automatic mail, kept in
    *  the inbox it went out from so the reply has something to sit under. */
   authorUserId: string | null
+  /** Whose name it went out in, when somebody pressed Send for a colleague.
+   *  Left out reads as the author's own. */
+  signedAsUserId?: string | null
 }
 
 export type OutboundMessageRow = {
@@ -2217,14 +2221,14 @@ export async function insertOutboundMessage(
        "references_header", "from_name", "from_address", "to_addresses", "cc_addresses",
        "bcc_addresses", "subject", "body_text", "body_html", "snippet", "sent_at",
        "has_attachments", "size_bytes", "source", "delivery_status", "author_user_id",
-       "idempotency_key", "thread_match", "routed_on")
+       "idempotency_key", "thread_match", "routed_on", "signed_as_user_id")
     VALUES (${data.threadId}, ${data.inboxId}, 'out', 'email', ${data.messageIdHeader},
             ${data.inReplyTo}, ${data.references}::text[], ${data.fromName}, ${data.fromAddress},
             ${data.toAddresses}::text[], ${data.ccAddresses}::text[],
             ${data.bccAddresses ?? []}::text[], ${data.subject},
             ${data.bodyText}, ${data.bodyHtml}, ${data.snippet}, now(), ${data.hasAttachments},
             ${data.sizeBytes}, 'brevo', 'sending', ${data.authorUserId}, ${data.idempotencyKey},
-            'new', 'outbound')
+            'new', 'outbound', ${data.signedAsUserId ?? null})
     ON CONFLICT ("idempotency_key") WHERE "idempotency_key" IS NOT NULL DO NOTHING
     RETURNING *
   `
@@ -4204,7 +4208,13 @@ export type ThreadMessageRow = {
   sentVia: string | null
   /** Whether the site's own open picture and links went out on it. */
   siteTracked: boolean
+  /** Who pressed Send, or who wrote a note. */
   authorUserId: string | null
+  /** Whose name it went out in, when that was recorded. */
+  signedAsUserId: string | null
+  /** Sent through the button that posts a colleague's draft for them - known
+   *  even on the ones that went before whose it was was kept. */
+  sentForColleague: boolean
   source: string
   /** The owning channel's id for this message, when source is provider - e.g.
    *  `voicemail:RE…` for a voicemail the phone module still holds. */
@@ -4252,6 +4262,8 @@ function mapThreadMessage(r: Record<string, unknown>): ThreadMessageRow {
     sentVia: (r.sent_via as string | null) ?? null,
     siteTracked: !!r.site_tracked,
     authorUserId: (r.author_user_id as string | null) ?? null,
+    signedAsUserId: (r.signed_as_user_id as string | null) ?? null,
+    sentForColleague: isOnBehalfKey((r.idempotency_key as string | null) ?? null),
     source: r.source as string,
     providerMessageId: (r.provider_message_id as string | null) ?? null,
     handlerNotes: readNotes(r.handler_notes),
